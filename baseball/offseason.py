@@ -1,7 +1,7 @@
 """シーズンの後の球界: 引退と戦力外、ドラフト、外国人の入れ替え、年度替わり(成長と衰え)"""
 import datetime
 
-from . import data, era, hall, market, roster, schedule, stats, world
+from . import data, era, hall, managers, market, roster, schedule, stats, world
 from .model import BAT_ABIL, PIT_ABIL
 
 LIMIT = market.LIMIT
@@ -235,6 +235,7 @@ def new_year(w):
     opening = schedule.make(w)
     market.new_rich(w)
     era.new_year(w)
+    managers.open_year(w)
     for t in w.teams.values():
         t.w = t.l = t.t = t.rs = t.ra = 0
         for p in t.players:
@@ -256,8 +257,13 @@ def fa_sign(w):
     market.returns(w)
 
 
-STEPS = {'departures': departures, 'draft': draft, 'fa_declare': market.fa_declare, 'fa_sign': fa_sign, 'contracts': market.contracts,
-         'foreigners': foreigners, 'trades': market.trades, 'hall': hall.vote, 'new_year': new_year}
+def vote(w):
+    hall.vote(w)
+    managers.vote(w)
+
+
+STEPS = {'managers': managers.personnel, 'departures': departures, 'draft': draft, 'fa_declare': market.fa_declare, 'fa_sign': fa_sign,
+         'contracts': market.contracts, 'foreigners': foreigners, 'trades': market.trades, 'hall': vote, 'new_year': new_year}
 
 
 def calendar(w):
@@ -266,7 +272,8 @@ def calendar(w):
     end = datetime.date.fromisoformat(w.off_from)
     draft_day = end + datetime.timedelta(8 + (2 - end.weekday()) % 7)      # 8日以上あとの木曜
     # 表彰は、去る選手がまだ球団にいるうちに決める
-    return {end + datetime.timedelta(3): 'awards', end + datetime.timedelta(6): 'departures', draft_day: 'draft',
-            draft_day + datetime.timedelta(6): 'fa_declare', draft_day + datetime.timedelta(16): 'fa_sign',
+    return {end + datetime.timedelta(3): 'awards', end + datetime.timedelta(5): 'managers',
+            end + datetime.timedelta(6): 'departures', draft_day: 'draft', draft_day + datetime.timedelta(6): 'fa_declare',
+            draft_day + datetime.timedelta(16): 'fa_sign',
             datetime.date(y, 12, 10): 'contracts', datetime.date(y, 12, 20): 'trades', datetime.date(y + 1, 1, 15): 'hall',
             datetime.date(y, 12, 15): 'foreigners', datetime.date(y + 1, 2, 1): 'new_year'}

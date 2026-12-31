@@ -66,6 +66,8 @@ def check_season(w, year):
                 assert sum(x['g'] for x in rows) == r['g'] and sum(x['h'] for x in rows) == r['h'], (r['player_id'], '条件別の成績')
     book = yearbook.book(w, year)
     assert len(book['classics']) == yearbook.CLASSICS and len(book['war']) == yearbook.WAR_TOP, '年鑑'
+    # どの球団にも、その年の監督が1人ずついる
+    assert q('SELECT COUNT(*), COUNT(DISTINCT manager_id) FROM manager_season WHERE year=?', (year,)).fetchone()[:] == (12, 12), '監督'
     # ポストシーズンまで終わっていれば、5つのシリーズすべてに勝者がいる
     ss = q('SELECT * FROM series WHERE year=?', (year,)).fetchall()
     if w.year > year or w.phase == 'off':

@@ -3,7 +3,7 @@ import datetime
 import json
 import random
 
-from . import db, era
+from . import db, era, managers
 from .db import BAT, PIT
 
 B = {k: i for i, k in enumerate(BAT)}
@@ -85,11 +85,12 @@ class Player:
 
 class Team:
     COLS = ['id', 'name', 'short', 'league', 'color', 'park', 'roof', 'pf_hr', 'pf_hit', 'w', 'l', 't', 'rs', 'ra', 'rich', 'retired']
-    __slots__ = COLS + ['players']
+    __slots__ = COLS + ['players', 'manager']
 
     def __init__(self, **kw):
         self.w = self.l = self.t = self.rs = self.ra = 0
         self.players = []
+        self.manager = None     # いまの監督
         self.rich = 0.0         # 資金力。0 が平均で、おおむね -1.5〜1.5
         self.retired = {}       # 永久欠番: 背番号 → 選手の id
         for k, v in kw.items():
@@ -120,6 +121,7 @@ class World:
         self.last_id = 0
         self.clinched = {}                       # リーグ → 優勝球団の id
         self.teams, self.players = {}, {}
+        self.managers = {}      # 監督。退いた人も含む
         self.sabr = {}          # 終わった年のリーグの平均(sabr.context が使う)
         self.streaks = {}       # 終わった年の連続記録の上位(streaks.records が使う)
         self.rates = {}         # 終わった年の成績の水準(era.rates が使う)
@@ -141,7 +143,8 @@ class World:
     def used_names(self, foreign=False):
         """新しい選手に使わない名前。去ってから長くたった選手の名前は、また使ってよい"""
         return {r[0] for r in self.con.execute("SELECT name FROM player WHERE status!='retired' OR left_year>?",
-                                               (self.year - (5 if foreign else 40),))} | {p.name for p in self.players.values()}
+                                               (self.year - (5 if foreign else 40),))} \
+            | {p.name for p in self.players.values()} | {m.name for m in self.managers.values()}
 
     def standings(self, league):
         return sorted((t for t in self.teams.values() if t.league == league), key=lambda t: (-t.pct, -t.w, t.id))
@@ -195,4 +198,5 @@ class World:
                 p = w.players.get(r[0])
                 if p:
                     p.past[first] = [a - b for a, b in zip(list(r)[1:], getattr(p, first))]
+        managers.load(w)
         return w

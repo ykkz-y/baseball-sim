@@ -1,5 +1,5 @@
 """年間表彰: MVP、新人王、ベストナイン、最優秀投手"""
-from . import data, stats
+from . import data, managers, stats
 
 # 打撃の得点への貢献(1つあたり)。最後の OUT は凡打1つで失う分
 WEIGHT = {'bb': .32, 'hbp': .34, 'd': .30, 't': .60, 'hr': .92, 'sb': .18, 'cs': -.40}
@@ -72,6 +72,7 @@ def decide(w):
             if news:
                 w.event('表彰', f'{name} {kind}: {r["name"]}({r["team"]}) {text}', r['team_id'], pid)
 
+        managers.prize(w, lg)
         give('MVP', max(value, key=lambda p: value[p] + MVP_RANK.get(rank[line[p][0]['team_id']], 0)))
         rookies = [p for p in value if w.players[p].origin != '外国人' and prior['pa'].get(p, 0) <= ROOKIE_PA
                    and prior['outs'].get(p, 0) <= ROOKIE_OUTS and year - w.players[p].entry_year < ROOKIE_YEARS

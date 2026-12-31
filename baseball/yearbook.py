@@ -1,5 +1,5 @@
 """年鑑: 1年の出来事を1ページにまとめる。保存はせず、記録から見るたびに作る"""
-from . import api, data, era, postseason, sabr, stats, streaks
+from . import api, data, era, managers, postseason, sabr, stats, streaks
 
 CLASSICS = 6            # 名勝負に選ぶ試合の数
 WAR_TOP = 10
@@ -182,6 +182,9 @@ def book(w, year):
     titles = {t[0] for t in stats.TITLES_BAT + stats.TITLES_PIT}
     gone, count = leavers(w, y)
     moves = api.moves(w, 'm.year=?', (y,))
+    led, then = managers.of_year(w, y), managers.of_year(w, y + 1)
+    if y == w.year:     # 年度が替わる前は、いま決まっている次の監督
+        then = {t.id: dict(id=t.manager.id, name=t.manager.name) for t in w.teams.values()}
     eras = {r['year']: r for r in api.eras(w)}
     return dict(
         year=y, years=ys, lead=lead, standings=api.past_standings(w, y), race=api.race(w, y), off=y == w.year,
@@ -195,5 +198,7 @@ def book(w, year):
             JOIN player p ON p.id=d.player_id WHERE d.year=? AND d.round=1 ORDER BY d.ord''', (y,))],
         hall=[dict(r) for r in q('''SELECT h.player_id id, h.pct, p.name, p.team_id tid FROM hall h JOIN player p ON p.id=h.player_id
             WHERE h.year=? AND h.elected=1 ORDER BY h.pct DESC''', (y + 1,))],
+        managers=[dict(tid=t, old=led[t], new=then[t]) for t in w.teams if t in led and t in then and led[t]['id'] != then[t]['id']],
+        best=[dict(league=lg, tid=t, **led[t]) for lg in data.LEAGUES for t in led if led[t]['award'] and w.teams[t].league == lg],
         age=next((a for a in era.ages(w) if a['start'] <= y and (a['end'] is None or y <= a['end'])), None) if w.era['log'] else None,
         era=eras.get(y), before=eras.get(y - 1))

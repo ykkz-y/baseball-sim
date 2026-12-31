@@ -84,6 +84,7 @@ class Slot:
 class Side:
     def __init__(self, w, team, starter, opp_throws, home):
         self.team, self.home = team, home
+        self.style = team.manager.style     # 監督の癖(managers.STYLES)
         order, self.bench = roster.lineup(w, team, opp_throws)
         self.slots = [Slot(p, pos) for p, pos in order]
         self.lines = {}             # 選手 → [打順, 途中出場の順, 守備位置の列, 成績]
@@ -143,7 +144,7 @@ class Game:
         first = not side.pits
         if not first:
             side.pits[-1].lead_out = lead
-        limit = (58 + p.sta * .72 if first and p.role == 'SP' else 22 + p.sta * .5) + self.rng.gauss(0, 7)
+        limit = (58 + p.sta * .72 + side.style['hook'] * 6 if first and p.role == 'SP' else 22 + p.sta * .5) + self.rng.gauss(0, 7)
         line = PitLine(p, len(side.pits) + 1, lead, runners, limit, 0 if first else RELIEF_BONUS)
         line.s[P['g']] = 1
         line.s[P['gs']] = int(first)
@@ -206,7 +207,7 @@ class Game:
             return roster.bat_value(p) + p.form * roster.FORM_SEEN + (1.5 if p.bats != throws else -1.5)
 
         ph = max(off.bench, key=bat)
-        if bat(ph) < bat(slot.p) + (4 if self.inn < 9 else 2.5):
+        if bat(ph) < bat(slot.p) + (4 if self.inn < 9 else 2.5) - off.style['pinch']:
             return
         if slot.pos != 10 and not any(q.apt_at(slot.pos) >= roster.MIN_APT for q in off.bench):
             return
@@ -303,7 +304,7 @@ class Game:
     def steal(self, off, deff):
         r = self.bases[0][0]
         z = (r.spd - 50) / 10
-        if self.outs == 3 or abs(off.score - deff.score) > 5 or self.rng.random() > STEAL * math.exp(.75 * z):
+        if self.outs == 3 or abs(off.score - deff.score) > 5 or self.rng.random() > STEAL * math.exp(.75 * z + .4 * off.style['speed'] - .08):
             return False
         outs, bases = self.outs, self.bits()
         pit = deff.pits[-1]
@@ -335,7 +336,7 @@ class Game:
         # 犠打: 無死(まれに1死)で一塁か一・二塁、打力の低い打者、点差が小さいとき
         if bases0 in (1, 3) and outs0 < 2 and abs(off.score - deff.score) <= 3:
             v = roster.bat_value(bat)
-            if rnd() < (.80 if outs0 == 0 else .10) * prob((50 - v) / 4 + (.6 if self.inn >= 7 else 0)):
+            if rnd() < (.80 if outs0 == 0 else .10) * prob((50 - v) / 4 + (.6 if self.inn >= 7 else 0) + .6 * off.style['bunt']):
                 self.bunt(off, bat, pit, me)
                 self.done(bat, pit, off, outs0, bases0, score0)
                 return

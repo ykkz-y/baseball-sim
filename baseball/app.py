@@ -12,7 +12,7 @@ import threading
 import time
 import traceback
 
-from . import api, season, stats, streaks, world, yearbook
+from . import api, managers, season, stats, streaks, world, yearbook
 from .model import World
 
 FIRST_YEAR = 2027       # 見始める年度。前史を作るときは、その分だけ前から始める
@@ -155,6 +155,8 @@ class App:
                 return dict(rows=streaks.records(w, q.get('kind') if q.get('kind') in streaks.KINDS else 'bat'), live=w.phase == 'season')
             if ep == 'calendar':
                 return api.calendar(w, q.get('month') or api.month_now(w))
+            if ep == 'managers':
+                return managers.index(w)
             simple = {'status': api.status, 'home': api.home, 'history': api.history}
             if ep in simple:
                 return simple[ep](w)
@@ -169,11 +171,11 @@ class App:
                 except (KeyError, ValueError):
                     raise UserError('見つかりません') from None
             one = {'day': (api.day, 'date', str), 'game': (api.game, 'id', int), 'team': (api.team, 'id', int),
-                   'player': (api.player, 'id', int), 'search': (api.search, 'q', str)}
+                   'player': (api.player, 'id', int), 'manager': (api.manager, 'id', int), 'search': (api.search, 'q', str)}
             if ep in one:
                 fn, key, kind = one[ep]
                 try:
-                    return fn(w, kind(q[key])) if ep != 'search' else dict(rows=fn(w, q.get(key, '')))
+                    return fn(w, kind(q[key])) if ep != 'search' else dict(rows=fn(w, q.get(key, '')), managers=managers.search(w, q.get(key, '')))
                 except (KeyError, IndexError, ValueError):
                     raise UserError('見つかりません') from None
         raise UserError('見つかりません')

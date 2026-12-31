@@ -1,7 +1,7 @@
 """新しい世界を作る: 12球団と、それぞれの選手"""
 import datetime
 
-from . import data, db, market, names, roster, schedule
+from . import data, db, managers, market, names, roster, schedule
 from .model import BAT_ABIL, PIT_ABIL, Player, Team, World
 
 # 1球団の人数。守備位置は本職
@@ -144,6 +144,7 @@ def new_world(path, seed, start_year=2027):
         w.players.update({p.id: p for p in t.players})
     even_out(w)
     w.date = schedule.make(w) - datetime.timedelta(1)
+    managers.begin(w)
     for t in w.teams.values():
         t.rich = round(w.rng.gauss(0, .7), 3)
         give_numbers(w.rng, t.players)

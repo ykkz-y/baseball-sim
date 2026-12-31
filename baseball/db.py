@@ -64,6 +64,14 @@ CREATE TABLE event(id INTEGER PRIMARY KEY, date TEXT, kind TEXT, text TEXT, team
 CREATE INDEX event_date ON event(date);
 CREATE INDEX event_player ON event(player_id);
 """
+# 後から足した表。前からあるセーブには、開いたときに加える
+ADDED = """
+CREATE TABLE IF NOT EXISTS manager(id INTEGER PRIMARY KEY, name TEXT, player_id INTEGER, birth TEXT, style TEXT, status TEXT,
+  team_id INTEGER, since INTEGER, until INTEGER, left_year INTEGER);
+CREATE TABLE IF NOT EXISTS manager_season(year INTEGER, team_id INTEGER, manager_id INTEGER, award INTEGER, PRIMARY KEY(year, team_id));
+CREATE INDEX IF NOT EXISTS manager_season_manager ON manager_season(manager_id);
+CREATE TABLE IF NOT EXISTS manager_hall(year INTEGER, manager_id INTEGER, pct REAL, elected INTEGER, PRIMARY KEY(year, manager_id));
+"""
 
 
 def _open(path):
@@ -83,7 +91,7 @@ def _open(path):
 
 def create(path):
     con = _open(path)
-    con.executescript(SCHEMA)
+    con.executescript(SCHEMA + ADDED)
     set_meta(con, version=VERSION)
     return con
 
@@ -93,6 +101,7 @@ def connect(path):
     if get_meta(con).get('version') != VERSION:
         con.close()
         raise ValueError('対応していないセーブデータです')
+    con.executescript(ADDED)
     return con
 
 

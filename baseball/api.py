@@ -2,7 +2,7 @@
 import datetime
 import json
 
-from . import data, db, era, market, offseason, postseason, roster, sabr, schedule, splits, stats
+from . import data, db, era, managers, market, offseason, postseason, roster, sabr, schedule, splits, stats
 from .db import BAT, PIT
 from .model import BAT_ABIL, PIT_ABIL, Player
 
@@ -34,7 +34,7 @@ def status(w):
     if r:
         nxt = '次の試合 ' + day_label(datetime.date.fromisoformat(r))[5:]
     else:
-        plan = {'awards': '年間表彰', 'departures': '引退・戦力外の発表', 'draft': 'ドラフト会議', 'foreigners': '外国人選手の契約',
+        plan = {'awards': '年間表彰', 'managers': '監督の人事', 'departures': '引退・戦力外の発表', 'draft': 'ドラフト会議', 'foreigners': '外国人選手の契約',
                 'fa_declare': 'FA 宣言の締め切り', 'fa_sign': 'FA 選手の移籍先決定', 'contracts': '契約更改', 'trades': 'トレード市場',
                 'hall': '殿堂入りの発表', 'new_year': '新年度'}
         d, todo = min((d, x) for d, x in offseason.calendar(w).items() if d > w.date)
@@ -131,6 +131,8 @@ def news(w, where='1', args=(), limit=60):
             if r['date'] not in moved:
                 moved[r['date']] = moves(w, 'm.date=?', (r['date'],))
             r['others'] = [[m['name'], m['player_id']] for m in moved[r['date']] if m['player_id'] != r['player_id'] and m['name'] in r['text']]
+        elif '監督' in r['text']:
+            r['managers'] = [[m.name, m.id] for m in w.managers.values() if m.name in r['text']]
     return rows
 
 
@@ -212,6 +214,8 @@ def game(w, gid):
     g = dict(games(w, 'WHERE g.id=?', (gid,))[0])
     g['series'] = postseason.NAMES.get(g['kind'])
     g['label'], g['park'] = day_label(datetime.date.fromisoformat(g['date'])), w.teams[g['home']].park
+    led = managers.of_year(w, g['year'])
+    g['managers'] = [led.get(g[k]) for k in ('away', 'home')]
     if g['status'] != '終了':
         return g
     g['line'] = json.loads(q('SELECT line FROM game WHERE id=?', (gid,)).fetchone()[0])
@@ -274,6 +278,7 @@ def team(w, tid):
                 rank=w.standings(t.league).index(t) + 1, players=rows, past=past, retired=numbers,
                 pay=sum(p.salary for p in t.players), pay_rank=1 + sum(sum(p.salary for p in o.players) > sum(p.salary for p in t.players)
                                                                        for o in w.teams.values()), rich=t.rich, done=done, todo=todo,
+                manager=managers.brief(w, t.manager), managers=managers.of_team(w, tid),
                 news=news(w, 'team_id=?', (tid,), 30))
 
 
@@ -307,9 +312,15 @@ def player(w, pid):
     d['hall'] = [dict(r) for r in w.con.execute('SELECT year, pct, elected FROM hall WHERE player_id=? ORDER BY year', (pid,))]
     days = market.served(w, p)
     d['served'] = [days // market.YEAR_DAYS, days % market.YEAR_DAYS]
+    d['manager'] = next((managers.page(w, m.id) for m in w.managers.values() if m.player_id == pid), None)
     d['fa_years'] = market.FA_YEARS.get(p.origin)
     d['fa_next'] = p.fa_year + market.FA_AGAIN if p.fa_year else None
     return d
+
+
+def manager(w, mid):
+    d = managers.page(w, mid)
+    return d | dict(news=news(w, "text LIKE '%監督%' AND instr(text, ?)", (d['name'],), 60))
 
 
 def player_splits(w, pid, year):
@@ -346,7 +357,8 @@ def hall(w, year):
                 for r in w.con.execute(sql + where, args).fetchall()]
     numbers = [dict(tid=t.id, number=k, id=v, name=find(w, v).name) for t in w.teams.values() for k, v in sorted(t.retired.items())]
     return dict(year=y, years=ys, members=rows('h.elected=1 ORDER BY h.year DESC, h.pct DESC'),
-                ballot=rows('h.year=? ORDER BY h.pct DESC', (y,)), numbers=numbers)
+                ballot=rows('h.year=? ORDER BY h.pct DESC', (y,)), numbers=numbers,
+                managers=managers.hall(w))
 
 
 def search(w, text):
@@ -384,6 +396,10 @@ def titles(w, year):
         else:
             rows = [dict(title=t, id=r['player_id'], name=r['name'], tid=r['team_id'], text=text) for t, r, text in stats.titles(w, y, lg)]
         out.append(dict(name=name, titles=[r for r in rows if r['title'] in names], awards=[r for r in rows if r['title'] not in names]))
+    led = managers.of_year(w, y)
+    best = {w.teams[t].league: m | dict(tid=t) for t, m in led.items() if m['award']}
+    for lg, r in zip(data.LEAGUES, out):
+        r['manager'] = best.get(lg)
     return dict(year=y, years=years(w), live=y == w.year and w.phase == 'season', leagues=out)
 
 

@@ -30,6 +30,7 @@ const chip = (id) => { const t = teamOf(id); return `<span class="chip" style="-
 const teamChip = (id) => { const t = teamOf(id); return `<a class="chip" style="--c:${t.color}" href="#/team/${id}" title="${esc(t.name)}">${esc(t.short)}</a>`; };     // 押すと球団のページへ
 const teamLink = (id) => `<a href="#/team/${id}">${chip(id)}${esc(teamOf(id).name)}</a>`;
 const pl = (id, name) => `<a href="#/player/${id}">${esc(name)}</a>`;
+const mgr = (id, name) => `<a href="#/manager/${id}">${esc(name)}</a>`;
 const r3 = (v) => (v == null ? '-' : v.toFixed(3).replace(/^0/, ''));
 const f0 = (v) => (v == null ? '-' : String(Math.round(v)));
 const f1 = (v) => (v == null ? '-' : v.toFixed(1));
@@ -110,6 +111,7 @@ function newsList(rows, withDate = true) {
     const to = new Map(st.teams.map((t) => [t.name, `#/team/${t.id}`]));
     (n.others || []).forEach(([name, id]) => to.set(name, `#/player/${id}`));
     if (n.pname) to.set(n.pname, `#/player/${n.player_id}`);
+    (n.managers || []).forEach(([name, id]) => to.set(name, `#/manager/${id}`));
     const names = [...to.keys()].sort((a, b) => b.length - a.length).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     return n.text.split(new RegExp(`(${names.join('|')})`)).map((x) => (to.has(x) ? `<a href="${to.get(x)}">${esc(x)}</a>` : esc(x))).join('');
   };
@@ -212,6 +214,7 @@ async function pageGame(id) {
   const vs = `${esc(teamOf(g.away).name)} 対 ${esc(teamOf(g.home).name)}`;
   const top = `<h1>${vs}</h1><p><a href="#/day/${g.date}">${esc(g.label)}</a>　${esc(g.park)}${g.inter ? '　交流戦' : ''}${g.series ? `　<a href="#/standings/${g.year}">${g.series}</a>` : ''}</p>`;
   if (!g.line) return top + `<p>${g.status === '中止' ? '雨天中止になりました。' : 'まだ行われていません。'}</p>`;
+  const led = g.managers.some(Boolean) ? `<p class="small">監督　${g.managers.map((m, i) => (m ? `${teamChip(i ? g.home : g.away)}${mgr(m.id, m.name)}` : '')).filter(Boolean).join('　')}</p>` : '';
   const L = g.line, n = Math.max(9, L.a.length);
   const line = (tid, r, s, h, e) => `<tr><td class="l">${teamLink(tid)}</td>${[...Array(n)].map((_, i) => `<td class="c">${r[i] ?? (i < L.a.length ? 'x' : '')}</td>`).join('')}<td><b>${s}</b></td><td>${h}</td><td>${e}</td></tr>`;
   const DEC = { 勝: '勝利投手', 敗: '敗戦投手', S: 'セーブ' };
@@ -235,7 +238,7 @@ async function pageGame(id) {
     if (p.pit !== pit) { pit = p.pit; plays += `<div class="small muted">投手 ${pl(p.pit, p.pn)}</div>`; }
     plays += `<div class="play"><span class="muted">${['無死', '一死', '二死'][p.outs]}${RUN[p.bases]}</span><span>${pl(p.bat, p.bn)}</span><span>${esc(p.text)}${p.runs ? ` <span class="rs">${p.runs}点(${p.aws}-${p.hs})</span>` : ''}</span></div>`;
   }
-  return `${top}<div class="scroll"><table><thead><tr><th class="l">球団</th>${[...Array(n)].map((_, i) => `<th class="c">${i + 1}</th>`).join('')}<th>計</th><th>安</th><th>失</th></tr></thead>
+  return `${top}${led}<div class="scroll"><table><thead><tr><th class="l">球団</th>${[...Array(n)].map((_, i) => `<th class="c">${i + 1}</th>`).join('')}<th>計</th><th>安</th><th>失</th></tr></thead>
     <tbody>${line(g.away, L.a, g.aws, L.ah, L.ae)}${line(g.home, L.h, g.hs, L.hh, L.he)}</tbody></table></div>
     <p>${dec || '引き分け'}</p>${hr ? `<p>本塁打　${hr}</p>` : ''}${box(g.away)}${box(g.home)}
     <details><summary><h2 style="display:inline-block">試合の経過</h2></summary>${plays}</details>`;
@@ -263,7 +266,7 @@ async function pageTitles(year) {
   const d = await api('titles', year ? { year } : {});
   const t = (rows, name) => table([[name, (r) => r.title, { l: 1 }], ['選手', (r) => r.name, { l: 1, h: (r) => teamChip(r.tid) + pl(r.id, r.name) }], ['成績', (r) => r.text]], rows);
   return `<h1>${d.year}年 タイトル・表彰</h1><div class="tabs">${yearPick(d.years, d.year, 'titles/')}</div>${yearNav(d.year, 'titles/')}${d.live ? '<p class="muted">シーズン途中の首位です。</p>' : ''}
-    <div class="cols">${d.leagues.map((l) => `<div><h2>${esc(l.name)}</h2>${t(l.titles, 'タイトル')}${l.awards.length ? `<br>${t(l.awards, '表彰')}` : ''}</div>`).join('')}</div>`;
+    <div class="cols">${d.leagues.map((l) => `<div><h2>${esc(l.name)}</h2>${t(l.titles, 'タイトル')}${l.awards.length ? `<br>${t(l.awards, '表彰')}` : ''}${l.manager ? `<p>最優秀監督　${teamChip(l.manager.tid)}${mgr(l.manager.id, l.manager.name)}</p>` : ''}</div>`).join('')}</div>`;
 }
 // 時代ごとの平均。始まりのニュースがあった年から次の時代の前の年まで
 function ageTable(ages, eras) {
@@ -299,10 +302,11 @@ async function pageYearbook(year) {
     ${d.off ? '<p class="small muted">オフの出来事は、時間を進めると加わります。</p>' : ''}<div class="cards">${lead}</div>${age}${era}
     <h2>優勝争い</h2><div class="cols">${d.standings.map((l) => `<div><h3>${esc(l.name)}</h3>${table(standCols(), ranked(l), { hl: (r) => r.champion })}${raceChart(d.race, l.league)}</div>`).join('')}</div>
     <h2>名勝負</h2><div class="cols">${games}</div>
-    <div class="cols"><div><h2>表彰</h2>${prize}</div><div><h2>WAR の上位</h2>${war}</div></div>
+    <div class="cols"><div><h2>表彰</h2>${prize}${d.best.length ? `<p>最優秀監督　${d.best.map((m) => `${esc(st.leagues[m.league])} ${teamChip(m.tid)}${mgr(m.id, m.name)}`).join('　')}</p>` : ''}</div><div><h2>WAR の上位</h2>${war}</div></div>
     <h2>タイトル</h2>${titles}
     <div class="cols"><div><h2>連続記録</h2><p class="small muted">この年でいちばん長かったもの</p>${streak}</div><div><h2>記録</h2><div class="tall">${newsList(d.records)}</div></div></div>
     <h2>去った選手</h2>${left}
+    ${d.managers.length ? `<h2>監督の交代</h2>${table([['球団', (r) => r.tid, { l: 1, h: (r) => teamLink(r.tid) }], ['この年', (r) => r.old.name, { l: 1, h: (r) => mgr(r.old.id, r.old.name) }], ['次の年', (r) => r.new.name, { l: 1, h: (r) => mgr(r.new.id, r.new.name) }]], d.managers)}` : ''}
     <div class="cols"><div><h2>移籍</h2>${moves}<p class="small"><a href="#/moves/${d.year}">${d.trades ? `トレード${d.trades}件を含む、` : ''}すべての移籍</a></p></div><div><h2>ドラフト</h2>${draft}<p class="small"><a href="#/draft/${d.year}">すべての指名</a></p></div></div>
     ${d.hall.length ? `<h2>殿堂入り</h2><p>${d.hall.map((r) => `${who(r)}(得票率${r.pct.toFixed(1)}%)`).join('、')}</p>` : ''}`;
 }
@@ -365,6 +369,33 @@ async function pageMoves(year) {
   return `<h1>${d.year ? `${d.year}年の移籍` : '移籍'}</h1>${list}
     ${now('いま海外にいる選手', d.abroad, ['海外へ', (r) => r.left_year + '年'])}${now('いまの推定年俸の上位', d.top, ['推定年俸', (r) => yen(r.salary)])}`;
 }
+const span = (a, b) => (a === b ? `${a}` : `${a}〜${b}`);
+const MGR = [num('勝', 'w'), num('敗', 'l'), num('分', 't'), rate('勝率', 'pct', r3), num('優勝', 'first'), num('日本一', 'js')];
+const MGR_STATE = { free: '', retired: '勇退・引退' };
+function hallOfManagers(rows) {
+  const who = ['監督', (r) => r.name, { l: 1, h: (r) => mgr(r.id, r.name) }], pct = ['得票率', (r) => r.vote.toFixed(1) + '%'];
+  const year = ['年', (r) => r.year, { l: 1 }], won = rows.filter((r) => r.elected);
+  return `<h2>監督の殿堂</h2><p class="muted">現場を退いた監督を、選手とは別に毎年1月の投票で選びます。勝ち数、優勝、日本一などが評価されます。</p>${won.length ? table([year, who, pct, ...MGR], won) : '<p>殿堂入りした監督はまだいません。</p>'}${rows.length > won.length ? `<details><summary>これまでの投票</summary>${table([year, who, pct, ...MGR], rows, { hl: (r) => r.elected })}</details>` : ''}`;
+}
+async function pageManagers() {
+  const d = await api('managers');
+  const who = ['監督', (r) => r.name, { l: 1, s: 1, h: (r) => mgr(r.id, r.name) + (r.hall ? ' <b class="small">殿堂</b>' : '') }];
+  return `<h1>監督</h1>${table([['球団', (r) => r.tid, { l: 1, h: (r) => teamLink(r.tid) }], who, num('年齢', 'age'), ['就任', (r) => r.since, { h: (r) => `${r.since}年` }], ['契約', (r) => r.until, { h: (r) => `${r.until}年まで` }], ['癖', (r) => r.traits.length, { l: 1, h: (r) => esc(r.traits.join('、') || '癖の少ない采配') }], ...MGR], d.now)}
+    ${d.best.length ? `<h2>通算の勝ち数</h2><p class="small muted">見出しを押すと並べ替えます。上位50人まで。黄色はいま指揮を執っている監督</p>${table([['', () => null, { h: (r, n) => n + 1 }], who, ['率いた球団', (r) => r.teams.length, { l: 1, h: (r) => r.teams.map(teamChip).join('') }], ...MGR], d.best, { sort: 1, by: 3, hl: (r) => r.status === 'active' })}` : ''}`;
+}
+// 癖の目盛り。中央がふつうで、点の寄った側を好む
+const leanBox = (rows) => `<div class="lean">${rows.map((s) => `<div><div class="ends"><span class="${s.v <= -0.6 ? 'on' : ''}">${esc(s.minus)}</span><span>${esc(s.name)}</span><span class="${s.v >= 0.6 ? 'on' : ''}">${esc(s.plus)}</span></div><div class="m"><i style="left:${50 + s.v * 24}%"></i></div></div>`).join('')}</div>`;
+const mgrYears = (m) => table([yearCol('standings'), ['球団', (r) => r.team_id, { l: 1, h: (r) => (r.team_id ? teamLink(r.team_id) : '') }], ['順位', (r) => r.rank, { h: (r) => (r.rank ? `${r.rank}位` : r.year ? '途中' : '') }], num('勝', 'w'), num('敗', 'l'), num('分', 't'), ['勝率', (r) => (r.w + r.l ? r.w / (r.w + r.l) : null), { h: (r) => r3(r.w + r.l ? r.w / (r.w + r.l) : null) }],
+  ['', (r) => r.js, { l: 1, h: (r) => (r.year ? [r.js ? '日本一' : r.rank === 1 ? '優勝' : '', r.award ? '最優秀監督' : ''].filter(Boolean).join('、') : `優勝${r.first}回、日本一${r.js}回`) }]], [...m.years, ...(m.years.length > 1 ? [m] : [])], { hl: (r) => r.rank === 1 });
+async function pageManager(id) {
+  const m = await api('manager', { id });
+  const kv = [['いま', m.tid && m.status === 'active' ? `${teamLink(m.tid)} 監督(${m.since}年から、契約は${m.until}年まで)` : MGR_STATE[m.status] || '声がかかるのを待っている'], ['年齢', `${m.age}歳(${m.birth.replaceAll('-', '/')}生)`],
+    ['経歴', m.pid ? `元選手(<a href="#/player/${m.pid}">現役時代の成績</a>)` : 'コーチ出身'], ['通算', `${m.w}勝${m.l}敗${m.t}分、優勝${m.first}回、日本一${m.js}回`],
+    ...(m.hall.some((h) => h.elected) ? [['殿堂', `<a href="#/hall">${m.hall.find((h) => h.elected).year}年に殿堂入り</a>`]] : [])];
+  return `<h1>${esc(m.name)} <span class="muted">監督</span></h1><dl class="kv">${kv.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl>
+    <h2>采配の癖</h2><p>${esc(m.traits.join('、') || '癖の少ない采配をする')}</p>${leanBox(m.style)}<p class="small muted">強さではなく好みです。どちらに寄っていても、勝ち数はほとんど変わりません。</p>
+    <h2>監督としての成績</h2>${m.years.length ? mgrYears(m) : '<p>まだ指揮を執っていません。</p>'}<h2>ニュース</h2>${newsList(m.news, 'y')}`;
+}
 async function pageHall(year) {
   const d = await api('hall', year ? { year } : {});
   const who = ['選手', (r) => r.name, { l: 1, h: (r) => `${teamChip(r.team_id)}${pl(r.player_id, r.name)} <span class="muted small">${POS[r.pos]}</span>` }];
@@ -372,6 +403,7 @@ async function pageHall(year) {
   return `<h1>殿堂</h1><p class="muted">引退から5年たった選手を、毎年1月の投票で選びます。得票率75%以上で殿堂入りです。</p>
     ${d.members.length ? table([yearCol('hall'), who, pct, left, text], d.members) : '<p>殿堂入りした選手はまだいません。</p>'}
     ${d.year ? `<h2>${d.year}年の投票</h2><div class="tabs">${yearPick(d.years, d.year, 'hall/')}</div>${table([who, pct, left, text], d.ballot, { hl: (r) => r.elected })}` : ''}
+    ${hallOfManagers(d.managers)}
     ${d.numbers.length ? `<h2>永久欠番</h2>${table([['球団', (r) => r.tid, { l: 1, h: (r) => teamLink(r.tid) }], num('番号', 'number'), ['選手', (r) => r.name, { l: 1, h: (r) => pl(r.id, r.name) }]], d.numbers)}` : ''}`;
 }
 async function pageTeams() {
@@ -392,9 +424,11 @@ async function pageTeam(id) {
     return `<h3>${title}</h3>${table([...who, ...wrap(cols, k), ['評価', (r) => r.value, { h: (r) => Math.round(r.value) }], ['推定年俸', (r) => r.salary, { h: (r) => yen(r.salary) }]], d.players.filter((p) => !!p.first === first && (p.pos === 1) === pit), { sort: 1, by: who.length + cols.length })}`;
   };
   return `<h1>${chip(d.id)}${esc(d.name)} ${star('team', d.id)}</h1><p>${esc(st.leagues[d.league])} ${d.rank}位　${d.w}勝${d.l}敗${d.t}分　本拠地 ${esc(d.park)}(${d.roof ? '屋根あり' : '屋外'}${d.pf_hr >= 0.1 ? '、本塁打が出やすい' : d.pf_hr <= -0.1 ? '、本塁打が出にくい' : ''})</p>
+    <p>監督 ${mgr(d.manager.id, d.manager.name)}(${d.manager.age}歳、${d.manager.since}年から)　${esc(d.manager.traits.join('、') || '癖の少ない采配をする')}</p>
     <p>年俸の総額 ${yen(d.pay)}(12球団中${d.pay_rank}位)　資金力 ${d.rich > 0.8 ? 'とても豊か' : d.rich > 0.3 ? '豊か' : d.rich > -0.3 ? 'ふつう' : d.rich > -0.8 ? '乏しい' : 'とても乏しい'}${d.retired.length ? `　永久欠番 ${d.retired.map((r) => `${r.number}(${pl(r.id, r.name)})`).join('、')}` : ''}</p>
     <h2>一軍</h2>${sec('投手', true, true)}${sec('野手', true, false)}<h2>二軍</h2><p class="small muted">成績は二軍のもの</p>${sec('投手', false, true)}${sec('野手', false, false)}
     ${d.past.length ? `<h2>年ごとの成績</h2>${rankChart(d.past)}${table([yearCol('standings'), ['順位', (r) => r.rank + '位'], num('勝', 'w'), num('敗', 'l'), num('分', 't'), ['勝率', (r) => r3(r.w / (r.w + r.l))], num('得点', 'rs'), num('失点', 'ra'), ['', (r) => (r.js ? '日本一' : ''), { l: 1 }]], d.past, { hl: (r) => r.rank === 1 })}` : ''}
+    ${d.managers.length ? `<h2>歴代の監督</h2>${table([['年', (r) => r.y0, { l: 1, h: (r) => span(r.y0, r.y1) }], ['監督', (r) => r.name, { l: 1, h: (r) => mgr(r.id, r.name) }], ...MGR], d.managers)}` : ''}
     <h2>最近の試合</h2>${cards(d.done, 1)}<h2>これからの試合</h2>${cards(d.todo, 1)}<h2>球団のニュース</h2>${newsList(d.news)}`;
 }
 const ABIL = { con: 'ミート', pow: '長打', eye: '選球眼', spd: '走力', fld: '守備', arm: '肩', stu: '球威', ctl: '制球', brk: '変化球', sta: 'スタミナ' };
@@ -455,6 +489,7 @@ async function pagePlayer(id) {
     <h2>一軍成績</h2>${p.years.some((y) => y.lv === 1) ? `<p><a href="#/splits/${p.id}">条件別の成績(左右・走者・月・相手)</a></p>` : ''}${careerChart(p)}${sabrNote(pit)}${table([...lead, ...cols], years(1), sumRow)}<h2>二軍成績</h2>${table([...lead, ...farmCols], years(2), sumRow)}
     ${p.awards.length ? `<h2>タイトル・表彰</h2>${table([yearCol('titles'), ['賞', (r) => r.kind, { l: 1 }], ['成績', (r) => r.note, { l: 1 }]], p.awards)}` : ''}
     ${p.moves.length ? `<h2>移籍</h2>${table(moveCols, p.moves)}` : ''}
+    ${p.manager ? `<h2>監督として</h2><p>${mgr(p.manager.id, p.name)}　${esc(p.manager.traits.join('、') || '癖の少ない采配をする')}</p>${p.manager.years.length ? mgrYears(p.manager) : ''}` : ''}
     ${p.hall.length ? `<h2>殿堂の投票</h2>${table([yearCol('hall'), ['得票率', (r) => r.pct.toFixed(1) + '%'], ['', (r) => (r.elected ? '殿堂入り' : ''), { l: 1 }]], p.hall, { hl: (r) => r.elected })}` : ''}
     <h2>ニュース</h2>${newsList(p.news, 'y')}<h2>試合ごとの成績${p.log.length ? `(${p.log[0].date.slice(0, 4)}年)` : ''}</h2>${table(log, p.log)}`;
 }
@@ -473,12 +508,12 @@ async function pageSplits(id, year) {
 async function pageNews(kind) {
   const k = kind ? decodeURIComponent(kind) : '';
   const d = await api('news', k ? { kind: k } : {});
-  return `<h1>ニュース</h1><div class="tabs">${['', '優勝', 'CS', '日本一', 'タイトル', '表彰', '記録', '試合', 'ドラフト', 'FA', 'トレード', '移籍', '海外', '契約', '殿堂', '時代', '入団', '引退', '戦力外', '退団', '故障', '公示', '中止'].map((x) => `<a href="#/news${x ? '/' + x : ''}"${x === k ? ' aria-current="true"' : ''}>${x || 'すべて'}</a>`).join('')}</div>${newsList(d.rows, 'y')}`;
+  return `<h1>ニュース</h1><div class="tabs">${['', '優勝', 'CS', '日本一', 'タイトル', '表彰', '記録', '試合', 'ドラフト', 'FA', 'トレード', '移籍', '海外', '契約', '殿堂', '監督', '時代', '入団', '引退', '戦力外', '退団', '故障', '公示', '中止'].map((x) => `<a href="#/news${x ? '/' + x : ''}"${x === k ? ' aria-current="true"' : ''}>${x || 'すべて'}</a>`).join('')}</div>${newsList(d.rows, 'y')}`;
 }
 async function pageSearch(q) {
   const text = decodeURIComponent(q);
   const d = await api('search', { q: text });
-  return `<h1>「${esc(text)}」の検索結果</h1>${table([['選手', (r) => r.name, { l: 1, h: (r) => teamChip(r.tid) + pl(r.id, r.name) }], ['守備', (r) => POS[r.pos], { l: 1 }], num('年齢', 'age'), ['登録', (r) => (r.status !== 'active' ? gone(r) : r.first ? '一軍' : '二軍'), { l: 1 }]], d.rows)}`;
+  return `<h1>「${esc(text)}」の検索結果</h1>${table([['選手', (r) => r.name, { l: 1, h: (r) => teamChip(r.tid) + pl(r.id, r.name) }], ['守備', (r) => POS[r.pos], { l: 1 }], num('年齢', 'age'), ['登録', (r) => (r.status !== 'active' ? gone(r) : r.first ? '一軍' : '二軍'), { l: 1 }]], d.rows)}${d.managers.length ? `<h2>監督</h2>${table([['監督', (r) => r.name, { l: 1, h: (r) => (r.status === 'active' ? teamChip(r.tid) : '') + mgr(r.id, r.name) }], ...MGR], d.managers)}` : ''}`;
 }
 async function pageSaves() {
   const d = await api('saves');
@@ -545,10 +580,10 @@ main.addEventListener('change', (e) => {
 
 const routes = [[/^#\/$/, pageHome], [/^#\/standings(?:\/(\d+))?$/, pageStandings], [/^#\/calendar(?:\/([\d-]+))?$/, pageCalendar], [/^#\/day\/([\d-]+)$/, pageDay],
   [/^#\/game\/(\d+)$/, pageGame], [/^#\/leaders\/(bat|pit)(?:\/([12]))?(?:\/(\d+|all))?$/, pageLeaders], [/^#\/titles(?:\/(\d+))?$/, pageTitles],
-  [/^#\/history$/, pageHistory], [/^#\/yearbook(?:\/(\d+))?$/, pageYearbook], [/^#\/records(?:\/(pit))?$/, pageRecords], [/^#\/records\/streak\/(bat|pit|team)$/, pageStreaks], [/^#\/splits\/(\d+)(?:\/(\d+|all))?$/, pageSplits], [/^#\/draft(?:\/(\d+))?$/, pageDraft], [/^#\/teams$/, pageTeams], [/^#\/moves(?:\/(\d+))?$/, pageMoves], [/^#\/hall(?:\/(\d+))?$/, pageHall],
+  [/^#\/history$/, pageHistory], [/^#\/yearbook(?:\/(\d+))?$/, pageYearbook], [/^#\/records(?:\/(pit))?$/, pageRecords], [/^#\/records\/streak\/(bat|pit|team)$/, pageStreaks], [/^#\/splits\/(\d+)(?:\/(\d+|all))?$/, pageSplits], [/^#\/draft(?:\/(\d+))?$/, pageDraft], [/^#\/teams$/, pageTeams], [/^#\/managers$/, pageManagers], [/^#\/manager\/(\d+)$/, pageManager], [/^#\/moves(?:\/(\d+))?$/, pageMoves], [/^#\/hall(?:\/(\d+))?$/, pageHall],
   [/^#\/team\/(\d+)$/, pageTeam], [/^#\/player\/(\d+)$/, pagePlayer], [/^#\/news(?:\/(.+))?$/, pageNews], [/^#\/search\/(.+)$/, pageSearch],
   [/^#\/saves$/, pageSaves], [/^#\/settings$/, pageSettings]];
-const PARENT = { day: 'calendar', game: 'calendar', team: 'teams', player: 'teams', splits: 'teams' };
+const PARENT = { day: 'calendar', game: 'calendar', team: 'teams', player: 'teams', splits: 'teams', manager: 'managers' };
 let seq = 0, shown = '';
 async function route() {
   const me = ++seq;

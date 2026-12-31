@@ -1,7 +1,7 @@
 """首脳陣の判断のうち、試合の外のもの: 一軍登録、先発ローテーション、打順と守備位置"""
 import datetime
 
-from . import market
+from . import managers, market
 
 FIRST_SP, FIRST_RP, FIRST_FIELDERS = 6, 8, 17   # 一軍登録31人の内訳(ベンチ入りは、休みの先発5人を除く26人)
 FIRST_FOREIGN = 4       # 一軍に登録する外国人の上限
@@ -46,7 +46,7 @@ def seen(p):
 def set_first(w, t, opening=False):
     """一軍の31人を選び直す。入れ替えた選手の (上げた, 下げた) を返す"""
     limit = (w.date - datetime.timedelta(DEMOTE_DAYS)).isoformat()
-    score = {p: seen(p) + (KEEP_BONUS if p.first else 0) for p in t.players
+    score = {p: seen(p) + managers.lean(w, t, p) + (KEEP_BONUS if p.first else 0) for p in t.players
              if not p.inj_until and (opening or p.first or not p.demoted or p.demoted <= limit)}
     order = sorted(score, key=score.get, reverse=True)
     foreign = [p for p in order if market.is_foreign(p)]
@@ -97,9 +97,10 @@ def lineup(w, t, throws):
     rng = w.rng
     cands = [p for p in t.players if p.first and p.pos != 1 and not p.inj_until]
     adj = {}
+    change = t.manager.style['change']     # 打線を組み替えたがる度合い
     for p in cands:
-        a = p.form * FORM_SEEN + p.scout + rng.gauss(0, 2.0)
-        a += 1.2 if p.bats == 'S' or p.bats != throws else -1.2
+        a = p.form * FORM_SEEN + p.scout + managers.lean(w, t, p) + rng.gauss(0, 2.0 + .6 * change)
+        a += (1.2 + .5 * change) * (1 if p.bats == 'S' or p.bats != throws else -1)
         if rng.random() < (.18 if p.pos == 2 else .09):     # 休養日
             a -= 12
         adj[p] = a
