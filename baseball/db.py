@@ -1,6 +1,7 @@
 """SQLite のスキーマと接続"""
 import json
 import sqlite3
+import sys
 
 VERSION = 3
 
@@ -68,8 +69,12 @@ CREATE INDEX event_player ON event(player_id);
 def _open(path):
     con = sqlite3.connect(path, check_same_thread=False)
     con.row_factory = sqlite3.Row
-    con.execute('PRAGMA journal_mode=WAL')
-    con.execute('PRAGMA synchronous=NORMAL')
+    if sys.platform == 'emscripten':    # ブラウザ版。WAL は使えず、ディスクへの同期も要らない
+        con.execute('PRAGMA journal_mode=MEMORY')
+        con.execute('PRAGMA synchronous=OFF')
+    else:
+        con.execute('PRAGMA journal_mode=WAL')
+        con.execute('PRAGMA synchronous=NORMAL')
     # 本体への書き戻しはディスクの同期を待つので、回数を減らす(既定は1000ページごと)
     con.execute('PRAGMA wal_autocheckpoint=16000')
     con.execute('PRAGMA cache_size=-65536')

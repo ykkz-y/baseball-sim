@@ -5,7 +5,9 @@ const $ = (s) => document.querySelector(s);
 const main = $('#main');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+const local = typeof backend === 'undefined' ? null : backend;     // ブラウザ版なら browser.js の部品
 async function api(ep, params, body) {
+  if (local) return local.call(ep, params, body);
   const url = `/api/${ep}` + (params ? '?' + new URLSearchParams(params) : '');
   const r = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
   const j = await r.json();
@@ -334,11 +336,13 @@ async function pageSaves() {
   const d = await api('saves');
   const free = (base) => { let n = 1; while (d.files.some((f) => f.file === `${base}${n}.db`)) n++; return `${base}${n}`; };
   const rows = d.files.map((f) => `<tr${f.file === d.current ? ' class="hl"' : ''}><td class="l">${esc(f.file)}</td><td class="l">${f.broken ? '<span class="bad">読めません</span>' : esc(f.date?.replaceAll('-', '/'))}</td><td class="l">${f.modified}</td><td>${(f.size / 1e6).toFixed(1)}MB</td>
-    <td>${f.file === d.current ? '開いています' : f.broken ? '' : `<button data-load="${esc(f.file)}">開く</button>`}</td></tr>`).join('');
-  return `<h1>セーブ</h1>${d.files.length ? `<div class="scroll"><table><thead><tr><th class="l">名前</th><th class="l">世界の日付</th><th class="l">更新</th><th>大きさ</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><p class="small muted">進めるたびに自動で保存します。</p>` : '<p>まだ世界がありません。下から新しい世界を作ってください。</p>'}
+    <td>${f.file === d.current ? '開いています' : f.broken ? '' : `<button data-load="${esc(f.file)}">開く</button>`}${local ? ` <button data-export="${esc(f.file)}">書き出す</button> <button data-remove="${esc(f.file)}">消す</button>` : ''}</td></tr>`).join('');
+  return `<h1>セーブ</h1>${d.files.length ? `<div class="scroll"><table><thead><tr><th class="l">名前</th><th class="l">世界の日付</th><th class="l">更新</th><th>大きさ</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><p class="small muted">進めるたびに自動で保存します。${local ? '保存先はこのブラウザの中だけです。閲覧データを消すと世界も消えるので、残したいものは「書き出す」でファイルにしてください。' : ''}</p>` : '<p>まだ世界がありません。下から新しい世界を作ってください。</p>'}
     ${d.current ? `<h2>いまの状態を別名で残す</h2><form class="form" data-post="copy"><label>名前 <input name="name" required value="${esc(d.current.replace(/\.db$/, ''))}_控え"></label><button class="go">残す</button></form>` : ''}
+    ${local ? '<h2>ファイルから読み込む</h2><form class="form" data-post="import"><label>書き出したファイル <input type="file" name="file" accept=".db" required></label><button class="go">読み込む</button></form>' : ''}
     <h2>新しい世界を作る</h2><form class="form" data-post="new"><label>名前 <input name="name" required value="${free('world')}"></label><label>シード <input name="seed" inputmode="numeric" placeholder="空ならランダム"></label><label>前史 <input name="before" type="number" min="0" max="50" value="10" style="width:64px"> 年</label><button class="go">作る</button></form>
-    <p class="small muted">2027年の開幕前から始めます。前史は、それより前に自動で進めておく年数です(1年あたり数秒)。0 にすると、過去の記録のないまっさらな世界になります。</p>`;
+    <p class="small muted">2027年の開幕前から始めます。前史は、それより前に自動で進めておく年数です(1年あたり${local ? '10秒前後' : '数秒'})。0 にすると、過去の記録のないまっさらな世界になります。</p>
+    ${local ? '<p class="small muted">架空の球団と選手による非公式のソフトです。実在の団体や人物とは関係ありません。<a href="https://github.com/ykkz-y/baseball-sim">説明とソースコード</a></p>' : ''}`;
 }
 async function pageSettings() {
   return `<h1>設定</h1><h2>球団名</h2><p class="muted">表示だけが変わります。過去のニュースの文面はそのままです。</p><form data-post="team_names">${Object.entries(st.leagues).map(([k, v]) => `<h3>${esc(v)}</h3><div class="teams">${st.teams.filter((t) => t.league === k).map((t) => `<label>${chip(t.id)}<input name="${t.id}" value="${esc(t.name)}" required maxlength="20" aria-label="${esc(t.name)}の新しい名前"></label>`).join('')}</div>`).join('')}<p><button class="go">変更する</button></p></form>`;
@@ -355,14 +359,18 @@ main.addEventListener('submit', async (e) => {
   const b = f.querySelector('button');
   b.disabled = true;
   try {
-    await post(ep, ep === 'team_names' ? { names: v } : v);
+    if (ep === 'import') await local.upload(v.file); else await post(ep, ep === 'team_names' ? { names: v } : v);
+    if (ep === 'new' || ep === 'import') local?.keep();
     if (ep === 'new') await goHome(); else await refresh();
   } catch (err) { toast(err.message); b.disabled = false; }
 });
 main.addEventListener('click', async (e) => {
-  const f = e.target.dataset.load;
-  if (!f) return;
-  try { await post('load', { file: f }); await goHome(); } catch (err) { toast(err.message); }
+  const { load, export: out, remove } = e.target.dataset;
+  try {
+    if (load) { await post('load', { file: load }); await goHome(); }
+    if (out) await local.download(out);
+    if (remove && confirm(`${remove} を消します。元には戻せません。`)) { await local.remove(remove); await refresh(); }
+  } catch (err) { toast(err.message); }
 });
 main.addEventListener('change', (e) => {
   if (e.target.id === 'lg') sessionStorage.lg = e.target.value;
