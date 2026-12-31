@@ -74,6 +74,7 @@ tr.hl td { background: var(--win); }
 td.hit { color: var(--score); font-weight: 600; }
 td.wrap { white-space: normal; }
 .chip { display: inline-block; min-width: 20px; padding: 0 4px; border-radius: 3px; background: var(--c); color: #fff; font-size: 12px; text-align: center; font-weight: 700; margin-right: 5px; }
+a.chip:hover { text-decoration: none; filter: brightness(1.25); }
 .games { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
 .gcard { display: block; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
 a.gcard:hover { text-decoration: none; border-color: var(--link); }
@@ -93,7 +94,9 @@ a.gcard:hover { text-decoration: none; border-color: var(--link); }
 .news { list-style: none; margin: 0; padding: 0; }
 .news li { display: flex; gap: 10px; padding: 3px 0; border-bottom: 1px solid var(--line); }
 .news .k { flex: none; width: 52px; color: var(--muted); font-size: 12px; padding-top: 1px; }
+.news .day { color: inherit; }
 .news .dt { flex: none; width: 40px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.news .dt.y { width: 76px; }
 .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 3px 18px; margin: 0; }
 .kv div { display: flex; gap: 10px; } .kv dt { color: var(--muted); width: 72px; flex: none; } .kv dd { margin: 0; }
 .abil { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 18px; max-width: 900px; }
