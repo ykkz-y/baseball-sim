@@ -15,7 +15,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.stdout.reconfigure(encoding='utf-8')
 
-from baseball import api, sabr, season, stats, world  # noqa: E402
+from baseball import api, sabr, season, stats, world, yearbook  # noqa: E402
 from baseball.db import BAT, PIT  # noqa: E402
 from baseball.model import World  # noqa: E402
 
@@ -64,6 +64,8 @@ def check_season(w, year):
                     assert all(sum(x[k] for x in rows) == r[v] for k, v in keys.items()), (r['player_id'], '条件別の成績')
             for rows in (d['month'], d['place'], d['team']):
                 assert sum(x['g'] for x in rows) == r['g'] and sum(x['h'] for x in rows) == r['h'], (r['player_id'], '条件別の成績')
+    book = yearbook.book(w, year)
+    assert len(book['classics']) == yearbook.CLASSICS and len(book['war']) == yearbook.WAR_TOP, '年鑑'
     # ポストシーズンまで終わっていれば、5つのシリーズすべてに勝者がいる
     ss = q('SELECT * FROM series WHERE year=?', (year,)).fetchall()
     if w.year > year or w.phase == 'off':

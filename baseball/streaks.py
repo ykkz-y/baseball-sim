@@ -56,26 +56,40 @@ def best(runs, least, limit=KEEP):
     return sorted((r for r in runs if r[2] >= least), key=lambda r: (-r[2], r[4]))[:limit]
 
 
+def year_best(w, year, group):
+    """その年の上位と、続いている記録。種類ごとの一覧を2つ返す"""
+    kinds, live = KINDS[group], {k: [] for k in KINDS[group]}
+    got = w.streaks.get((year, group))
+    if got is None:
+        runs = season(w, year, group)
+        got = {k: best([*runs[k][0], *runs[k][1]], v[2]) for k, v in kinds.items()}
+        if year < w.year:
+            w.streaks[year, group] = got
+        elif w.phase == 'season':
+            live = {k: best(runs[k][1], v[2], LIVE) for k, v in kinds.items()}
+    return got, live
+
+
+def named(w, group, rows):
+    """画面に渡す形にする"""
+    ids = [] if group == 'team' else sorted({r[0] for r in rows})
+    names = dict(tuple(r) for r in w.con.execute(f'SELECT id, name FROM player WHERE id IN ({",".join("?" * len(ids))})', ids))
+    return [dict(id=who, tid=team, n=n, start=start, end=end, name=names.get(who)) for who, team, n, start, end in rows]
+
+
 def records(w, group):
     """歴代の上位と、いま続いている記録"""
-    kinds, live, top = KINDS[group], {}, {k: [] for k in KINDS[group]}
+    top, live = {k: [] for k in KINDS[group]}, {}
     for y in range(w.start_year, w.year + 1):
-        got = w.streaks.get((y, group))
-        if got is None:
-            runs = season(w, y, group)
-            got = {k: best([*runs[k][0], *runs[k][1]], v[2]) for k, v in kinds.items()}
-            if y < w.year:
-                w.streaks[y, group] = got
-            elif w.phase == 'season':
-                live = {k: best(runs[k][1], v[2], LIVE) for k, v in kinds.items()}
-        for k in kinds:
+        got, live = year_best(w, y, group)
+        for k in top:
             top[k] += got[k]
-    names = {}
+    return [dict(key=k, name=title, unit=unit, live=named(w, group, live[k]), best=named(w, group, best(top[k], least)))
+            for k, (title, unit, least) in KINDS[group].items()]
 
-    def name(r):
-        who, team, n, start, end = r
-        if group != 'team' and who not in names:
-            names[who] = w.con.execute('SELECT name FROM player WHERE id=?', (who,)).fetchone()[0]
-        return dict(id=who, tid=team, n=n, start=start, end=end, name=names.get(who))
-    return [dict(key=k, name=title, unit=unit, live=[name(r) for r in live.get(k, [])],
-                 best=[name(r) for r in best(top[k], least)]) for k, (title, unit, least) in kinds.items()]
+
+def of_year(w, year, group):
+    """その年のいちばん長い記録(同じ長さなら全員)"""
+    got, _ = year_best(w, year, group)
+    return [dict(key=k, group=group, name=v[0], unit=v[1], rows=named(w, group, [r for r in got[k] if r[2] == got[k][0][2]]))
+            for k, v in KINDS[group].items() if got[k]]

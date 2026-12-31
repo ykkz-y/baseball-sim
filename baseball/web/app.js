@@ -257,12 +257,41 @@ function eraCharts(rows) {
   const one = (title, key, fmt) => chart({ title, x: rows.map((r) => r.year), fmt, height: 170, table: 1, series: [{ name: '', slot: 1, v: rows.map((r) => r[key]) }] });
   return `<h2>球界全体の移り変わり</h2><div class="cols">${one('打率', 'avg', r3)}${one('防御率', 'era', f2)}${one('1試合の得点(1球団)', 'r', f2)}${one('1球団の年間本塁打', 'hr', (v) => String(Math.round(v)))}</div>`;
 }
+async function pageYearbook(year) {
+  const d = await api('yearbook', year ? { year } : {});
+  if (!d.year) return '<h1>年鑑</h1><p>最初のシーズンが終わると、ここに1年のまとめができます。</p>';
+  const i = d.years.indexOf(d.year), nav = (y, t) => (y ? `<a href="#/yearbook/${y}">${t}</a>` : '');
+  const who = (r) => `${chip(r.tid ?? r.team_id)}${pl(r.id ?? r.player_id, r.name)}`;
+  const lead = d.lead.map((r) => `<div class="card${r.what === '日本一' ? ' top' : ''}"><h3>${esc(r.what)}</h3><div class="big">${teamLink(r.tid)}</div><p>${esc(r.text)}</p><p class="small muted">${esc(r.note)}${r.loser ? `(対 ${esc(teamOf(r.loser).name)})` : ''}${r.date ? `　${md(r.date)}に決定` : ''}</p></div>`).join('');
+  const prize = table([['', (r) => (r.league ? st.leagues[r.league] : '') + ' ' + r.kind, { l: 1 }], ['選手', (r) => r.name, { l: 1, h: who }], ['成績', (r) => r.note, { l: 1 }]], d.prizes);
+  const war = table([['', () => null, { h: (r, n) => n + 1 }], ['選手', (r) => r.name, { l: 1, h: (r) => `${who(r)} <span class="muted small">${PS[r.pos]}</span>` }], ['WAR', (r) => f1(r.war)], ['成績', (r) => r.text, { l: 1 }]], d.war);
+  const lgs = Object.keys(st.leagues), kinds = [...new Set(d.titles.map((r) => r.kind))];
+  const titles = table([['タイトル', (k) => k, { l: 1 }], ...lgs.map((lg) => [esc(st.leagues[lg]), (k) => k, { l: 1, h: (k) => d.titles.filter((r) => r.kind === k && r.league === lg).map((r) => `${who(r)} <span class="small muted">${esc(r.note)}</span>`).join('<br>') || '-' }])], kinds);
+  const play = (c) => (c.key ? `${c.key.inn}回${c.key.half ? '裏' : '表'}、${pl(c.key.id, c.key.name)}の${esc(c.key.text)}で${c.key.runs}点を挙げて勝ち越し` : '');
+  const games = d.classics.map((c) => `<div class="classic"><div>${gameCard(c.game, 1)}</div><div><p class="tags">${c.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</p><p class="small">${play(c)}</p></div></div>`).join('');
+  const streak = table([['', (r) => r.name, { l: 1 }], ['', (r) => r.rows[0].n, { h: (r) => `<b>${r.unit === '回' ? ip(r.rows[0].n) : r.rows[0].n}</b>${r.unit}` }], ['', (r) => r.rows, { l: 1, h: (r) => r.rows.slice(0, 3).map((x) => `${r.group === 'team' ? teamLink(x.id) : who(x)} <span class="small muted">${md(x.start)}〜${md(x.end)}</span>`).join('<br>') + (r.rows.length > 3 ? `<br><span class="small muted">ほか${r.rows.length - 3}</span>` : '') }]], d.streaks);
+  const diff = (k, f) => { const n = d.before && d.era[k] - d.before[k]; return n == null ? '' : `(前年比 ${n >= 0 ? '+' : '-'}${f(Math.abs(n))})`; };
+  const era = d.era ? `<p>1球団の平均は、打率 ${r3(d.era.avg)}${diff('avg', r3)}、本塁打 ${f0(d.era.hr)}本${diff('hr', f0)}、1試合の得点 ${f2(d.era.r)}${diff('r', f2)}、防御率 ${f2(d.era.era)}${diff('era', f2)}。</p>` : '';
+  const left = d.leavers.length ? `<p class="small muted">この年に退いた${d.left}人のうち、通算の WAR が多かった選手です。戦力外からの引退も含みます。</p>${table([['選手', (r) => r.name, { l: 1, h: (r) => `${who(r)} <span class="muted small">${PS[r.pos]}</span>` }], num('年齢', 'age'), ['通算WAR', (r) => f1(r.war)], ['一軍の通算成績', (r) => r.text, { l: 1 }]], d.leavers)}` : '<p class="muted">まだ発表されていません</p>';
+  const moves = d.moves.length ? table([['', (r) => r.kind, { l: 1 }], ['選手', (r) => r.name, { l: 1, h: (r) => `${pl(r.player_id, r.name)} <span class="muted small">${r.pos === 1 ? ROLE[r.role] : PS[r.pos]}</span>` }], ['移籍', (r) => r.src, { l: 1, h: (r) => `${r.src ? chip(r.src) : ''}→ ${r.dst ? chip(r.dst) : '海外'}` }]], d.moves) : '<p class="muted">FA と海外への移籍はありません</p>';
+  const draft = d.draft.length ? table([['球団', (r) => r.team_id, { l: 1, h: (r) => teamLink(r.team_id) }], ['1位指名', (r) => r.name, { l: 1, h: (r) => `${pl(r.player_id, r.name)} <span class="muted small">${r.pos === 1 ? ROLE[r.role] : PS[r.pos]}・${esc(r.origin)}</span>` }], ['', (r) => (r.bids > 1 ? `${r.bids}球団競合` : ''), { l: 1 }]], d.draft) : '<p class="muted">まだ行われていません</p>';
+  return `<h1>${d.year}年 年鑑</h1><div class="tabs">${yearPick(d.years, d.year, 'yearbook/')}${nav(d.years[i - 1], '← 前の年')}${nav(d.years[i + 1], '次の年 →')}</div>
+    ${d.off ? '<p class="small muted">オフの出来事は、時間を進めると加わります。</p>' : ''}<div class="cards">${lead}</div>${era}
+    <h2>優勝争い</h2><div class="cols">${d.standings.map((l) => `<div><h3>${esc(l.name)}</h3>${table(standCols(), ranked(l), { hl: (r) => r.champion })}${raceChart(d.race, l.league)}</div>`).join('')}</div>
+    <h2>名勝負</h2><div class="cols">${games}</div>
+    <div class="cols"><div><h2>表彰</h2>${prize}</div><div><h2>WAR の上位</h2>${war}</div></div>
+    <h2>タイトル</h2>${titles}
+    <div class="cols"><div><h2>連続記録</h2><p class="small muted">この年でいちばん長かったもの</p>${streak}</div><div><h2>記録</h2><div class="tall">${newsList(d.records)}</div></div></div>
+    <h2>去った選手</h2>${left}
+    <div class="cols"><div><h2>移籍</h2>${moves}<p class="small"><a href="#/moves/${d.year}">${d.trades ? `トレード${d.trades}件を含む、` : ''}すべての移籍</a></p></div><div><h2>ドラフト</h2>${draft}<p class="small"><a href="#/draft/${d.year}">すべての指名</a></p></div></div>
+    ${d.hall.length ? `<h2>殿堂入り</h2><p>${d.hall.map((r) => `${who(r)}(得票率${r.pct.toFixed(1)}%)`).join('、')}</p>` : ''}`;
+}
 async function pageHistory() {
   const d = await api('history');
   const lg = Object.entries(st.leagues);
   return `<h1>歴史</h1><h2>球団の通算</h2>${table([['球団', (r) => r.id, { l: 1, s: 1, h: (r) => teamLink(r.id) }], num('リーグ優勝', 'first'), num('日本一', 'win'), num('日本シリーズ出場', 'js'), num('Aクラス', 'a'), num('勝', 'w'), num('敗', 'l'), rate('勝率', 'pct', r3)], d.teams, { sort: 1, by: 1 })}
     ${eraCharts(d.eras)}
-    <h2>年ごとの優勝</h2>${table([['年', (r) => r.year, { l: 1, h: (r) => `<a href="#/standings/${r.year}">${r.year}</a>` }],
+    <h2>年ごとの優勝</h2>${table([['年', (r) => r.year, { l: 1, h: (r) => `<a href="#/yearbook/${r.year}">${r.year}</a>` }],
       ...lg.map(([k, v]) => [esc(v), (r) => r[k]?.team_id, { l: 1, h: (r) => (r[k] ? `${teamLink(r[k].team_id)} <span class="muted small">${r[k].w}-${r[k].l}-${r[k].t}</span>` : '') }]),
       ['日本一', (r) => r.js, { l: 1, h: (r) => (r.js ? `${teamLink(r.js.winner)} <span class="muted small">${r.js.score} ${chip(r.js.loser)}</span>` : '') }],
       ...lg.map(([k, v]) => [`${esc(v)} MVP`, (r) => r.mvp[k], { l: 1, h: (r) => { const m = r.mvp[k]; return m ? `${chip(m.tid)}${pl(m.id, m.name)}` : ''; } }])], d.rows)}`;
@@ -496,7 +525,7 @@ main.addEventListener('change', (e) => {
 
 const routes = [[/^#\/$/, pageHome], [/^#\/standings(?:\/(\d+))?$/, pageStandings], [/^#\/calendar(?:\/([\d-]+))?$/, pageCalendar], [/^#\/day\/([\d-]+)$/, pageDay],
   [/^#\/game\/(\d+)$/, pageGame], [/^#\/leaders\/(bat|pit)(?:\/([12]))?(?:\/(\d+|all))?$/, pageLeaders], [/^#\/titles(?:\/(\d+))?$/, pageTitles],
-  [/^#\/history$/, pageHistory], [/^#\/records(?:\/(pit))?$/, pageRecords], [/^#\/records\/streak\/(bat|pit|team)$/, pageStreaks], [/^#\/splits\/(\d+)(?:\/(\d+|all))?$/, pageSplits], [/^#\/draft(?:\/(\d+))?$/, pageDraft], [/^#\/teams$/, pageTeams], [/^#\/moves(?:\/(\d+))?$/, pageMoves], [/^#\/hall(?:\/(\d+))?$/, pageHall],
+  [/^#\/history$/, pageHistory], [/^#\/yearbook(?:\/(\d+))?$/, pageYearbook], [/^#\/records(?:\/(pit))?$/, pageRecords], [/^#\/records\/streak\/(bat|pit|team)$/, pageStreaks], [/^#\/splits\/(\d+)(?:\/(\d+|all))?$/, pageSplits], [/^#\/draft(?:\/(\d+))?$/, pageDraft], [/^#\/teams$/, pageTeams], [/^#\/moves(?:\/(\d+))?$/, pageMoves], [/^#\/hall(?:\/(\d+))?$/, pageHall],
   [/^#\/team\/(\d+)$/, pageTeam], [/^#\/player\/(\d+)$/, pagePlayer], [/^#\/news(?:\/(.+))?$/, pageNews], [/^#\/search\/(.+)$/, pageSearch],
   [/^#\/saves$/, pageSaves], [/^#\/settings$/, pageSettings]];
 const PARENT = { day: 'calendar', game: 'calendar', team: 'teams', player: 'teams', splits: 'teams' };

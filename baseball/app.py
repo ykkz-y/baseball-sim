@@ -12,7 +12,7 @@ import threading
 import time
 import traceback
 
-from . import api, season, stats, streaks, world
+from . import api, season, stats, streaks, world, yearbook
 from .model import World
 
 FIRST_YEAR = 2027       # 見始める年度。前史を作るときは、その分だけ前から始める
@@ -158,6 +158,11 @@ class App:
             simple = {'status': api.status, 'home': api.home, 'history': api.history}
             if ep in simple:
                 return simple[ep](w)
+            if ep == 'yearbook':
+                try:
+                    return yearbook.book(w, q.get('year'))
+                except (KeyError, ValueError):
+                    raise UserError('見つかりません') from None
             if ep == 'splits':
                 try:
                     return api.player_splits(w, int(q['id']), q.get('year'))

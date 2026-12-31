@@ -139,3 +139,13 @@ a.gcard:hover { text-decoration: none; border-color: var(--link); }
 .chart .tall { max-height: 260px; overflow: auto; }
 .star { font-size: 13px; font-weight: normal; vertical-align: middle; margin-left: 8px; }
 .watch > * + * { margin-top: 10px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+.card { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 10px 14px; }
+.card h3 { margin: 0 0 4px; }
+.card p { margin: 4px 0 0; }
+.card .big { font-size: 18px; font-weight: 600; }
+.classic { display: grid; grid-template-columns: minmax(200px, 250px) 1fr; gap: 6px 16px; align-items: center; margin-bottom: 10px; }
+.classic p { margin: 4px 0; }
+.tags span { display: inline-block; margin: 0 6px 4px 0; padding: 1px 8px; border: 1px solid var(--line); border-radius: 10px; font-size: 12px; }
+main .tall { max-height: 420px; overflow: auto; }
+@media (max-width: 600px) { .classic { grid-template-columns: 1fr; } }
