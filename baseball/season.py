@@ -3,7 +3,7 @@ import datetime
 import json
 import math
 
-from . import data, game, roster, schedule, stats
+from . import awards, data, game, offseason, postseason, roster, schedule, stats
 from .model import BAT, PIT, B, P
 
 RAIN = .045             # 屋根のない球場で雨天中止になる割合
@@ -13,9 +13,7 @@ FARM_LEVEL = 37         # 二軍の対戦相手の平均的な能力
 
 
 def advance_day(w):
-    """1日進める。シーズンが終わっていれば何もしない"""
-    if w.over:
-        return
+    """1日進める。オフは予定のある日だけ動きがある"""
     w.date += datetime.timedelta(1)
     today = w.date.isoformat()
     yesterday = (w.date - datetime.timedelta(1)).isoformat()
@@ -28,21 +26,42 @@ def advance_day(w):
         if p.inj_until and p.inj_until <= today:
             p.inj_until = p.inj_name = ''
             p.dirty = True
-    if w.date.weekday() == 0:
+    if w.phase == 'off':
+        todo = offseason.calendar(w).get(w.date) if w.off_from else None
+        if todo == 'awards':
+            awards.decide(w)
+        elif todo:
+            getattr(offseason, todo)(w)
+            if todo == 'new_year':
+                w.off_from = ''
+    elif w.date.weekday() == 0:
         weekly(w)
     games = w.con.execute("SELECT g.*, t.roof FROM game g JOIN team t ON t.id=g.home WHERE date=? AND status='予定' ORDER BY g.id",
                           (today,)).fetchall()
+    if games and w.phase == 'off':
+        w.phase = 'season'
     for g in games:
-        if not g['roof'] and w.rng.random() < RAIN:
+        if g['kind'] == 'R' and not g['roof'] and w.rng.random() < RAIN:
             d = schedule.postpone(w, g)
             w.event('中止', f'{w.teams[g["home"]].name}対{w.teams[g["away"]].name}は雨天中止。{d.month}月{d.day}日に振替', game_id=g['id'])
         else:
             play(w, g)
-    if games:
+    if games and w.phase == 'season':
         clinch(w)
-        if not w.con.execute("SELECT 1 FROM game WHERE year=? AND status='予定' LIMIT 1", (w.year,)).fetchone():
+        if not w.con.execute("SELECT 1 FROM game WHERE status='予定' LIMIT 1").fetchone():
             finish(w)
+    elif w.phase == 'post' and w.champion:
+        w.phase, w.off_from = 'off', today
     w.flush()
+
+
+def advance_step(w):
+    """1日進める。オフは、何か動きのある日まで飛ばす"""
+    while True:
+        n = w.con.execute('SELECT MAX(id) FROM event').fetchone()[0]
+        advance_day(w)
+        if w.phase != 'off' or w.con.execute('SELECT MAX(id) FROM event').fetchone()[0] != n:
+            return
 
 
 # ---------------------------------------------------------------- 試合
@@ -60,16 +79,21 @@ def play(w, row):
                       [(gid, i, inn, half, b, p, res, outs, bases, runs, sa, sh)
                        for i, (inn, half, b, p, res, outs, bases, runs, sa, sh) in enumerate(g.log)])
     bat, pit, today = [], [], w.date.isoformat()
+    regular = row['kind'] == 'R'    # 個人成績と順位に数えるのは公式戦だけ
     for side, opp, team in ((g.home, g.away, home), (g.away, g.home, away)):
         for p, (order, sub, pos, s) in side.lines.items():
             bat.append((gid, p.id, team.id, order, sub, ''.join(data.POS.get(x, x) for x in pos), *s))
-            p.bat = [a + b for a, b in zip(p.bat, s)]
+            if regular:
+                p.bat = [a + b for a, b in zip(p.bat, s)]
+                milestone(w, p, 'bat', s, B, gid)
             p.dirty = True
             injure(w, p, game.INJ_BAT, gid)
         for x in side.pits:
             p = x.p
             pit.append((gid, p.id, team.id, x.order, x.dec, *x.s))
-            p.pit = [a + b for a, b in zip(p.pit, x.s)]
+            if regular:
+                p.pit = [a + b for a, b in zip(p.pit, x.s)]
+                milestone(w, p, 'pit', x.s, P, gid)
             p.tired += x.s[P['np']] + (4 if x.order > 1 else 0)
             p.streak = p.streak + 1 if x.order > 1 else 0
             p.last_pit = today
@@ -77,6 +101,8 @@ def play(w, row):
                 p.last_start = today
             p.dirty = True
             injure(w, p, game.INJ_SP if x.order == 1 else game.INJ_RP, gid)
+        if not regular:
+            continue
         team.rs += side.score
         team.ra += opp.score
         if g.winner is None:
@@ -88,6 +114,27 @@ def play(w, row):
     w.con.executemany(f'INSERT INTO bat_line VALUES({",".join("?" * (6 + len(BAT)))})', bat)
     w.con.executemany(f'INSERT INTO pit_line VALUES({",".join("?" * (5 + len(PIT)))})', pit)
     notable(w, g, gid)
+    if not regular:
+        postseason.after_game(w, row, g.winner and g.winner.team.id)
+
+
+# 通算記録の節目: (成績の種類, 列, 呼び方, 節目)
+MILESTONES = [('bat', 'h', '安打', (1000, 1500, 2000, 2500, 3000)), ('bat', 'hr', '本塁打', (100, 200, 300, 400, 500, 600)),
+              ('bat', 'rbi', '打点', (1000, 1500, 2000)), ('bat', 'sb', '盗塁', (200, 300, 400, 500)),
+              ('pit', 'w', '勝', (100, 150, 200, 250)), ('pit', 'sv', 'セーブ', (100, 200, 250, 300, 400)),
+              ('pit', 'so', '奪三振', (1000, 1500, 2000, 2500, 3000))]
+
+
+def milestone(w, p, kind, line, index, gid):
+    for k, col, word, marks in MILESTONES:
+        i = index.get(col)
+        if k != kind or not line[i]:
+            continue
+        now = p.past[kind][i] + getattr(p, kind)[i]
+        for m in marks:
+            if now - line[i] < m <= now:
+                t = w.teams[p.team_id]
+                w.event('記録', f'{p.name}({t.name})が通算{m}{word}を達成', t.id, p.id, gid)
 
 
 def notable(w, g, gid):
@@ -143,11 +190,10 @@ def weekly(w):
     for p in w.players.values():
         p.form = round(p.form * FORM_KEEP + w.rng.gauss(0, FORM_SD), 2)
         p.dirty = True
-        if not p.first and not p.inj_until:
+        if not p.first and not p.inj_until and w.phase == 'season':
             farm(w, p)
-    if w.date.month < 10:
-        for t in w.teams.values():
-            report(w, t, *roster.set_first(w, t))
+    for t in w.teams.values():
+        report(w, t, *roster.set_first(w, t))
 
 
 def draw(rng, n, p):
@@ -223,11 +269,15 @@ def champion(w, lg, name, t):
 
 
 def finish(w):
-    w.over = True
     w.write()       # タイトルは season 表から数えるので、今日の分まで書いておく
     for lg, name in data.LEAGUES.items():
         if lg not in w.clinched:
             champion(w, lg, name, w.standings(lg)[0])
+        for rank, t in enumerate(w.standings(lg), 1):
+            w.con.execute('INSERT INTO team_season VALUES(?,?,?,?,?,?,?,?,?)', (w.year, t.id, lg, rank, t.w, t.l, t.t, t.rs, t.ra))
         for title, p, text in stats.titles(w, w.year, lg):
+            w.con.execute('INSERT INTO award VALUES(?,?,?,?,?,?)', (w.year, lg, title, p['player_id'], p['team_id'], text))
             w.event('タイトル', f'{name} {title}: {p["name"]}({p["team"]}) {text}', p['team_id'], p['player_id'])
     w.event('球界', f'{w.year}年の公式戦が全日程を終える')
+    w.phase = 'post'
+    postseason.begin(w)

@@ -1,0 +1,128 @@
+"""何十年も回し、能力・成績・戦力の均衡が時代とともに流れないかを見る
+
+使い方: python tools/longtest.py [年数] [世界の数] [最初のシード] [--fast]
+--fast は試合を省き、引退・ドラフト・成長だけを回す(順位は乱数)。能力の調整に使う
+"""
+import collections
+import concurrent.futures
+import os
+import statistics
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.stdout.reconfigure(encoding='utf-8')
+
+from baseball import offseason, roster, season, world  # noqa: E402
+from baseball.model import BAT_ABIL, PIT_ABIL  # noqa: E402
+from simtest import check_season  # noqa: E402
+
+mean = statistics.mean
+
+
+def snapshot(w):
+    """開幕時点の球界の姿"""
+    bat, pit = [], []
+    for t in w.teams.values():
+        assert 64 <= len(t.players) <= 70, (t.name, len(t.players))
+        assert len({p.number for p in t.players}) == len(t.players), '背番号の重複'
+        assert sum(p.first for p in t.players) == 31, '一軍の人数'
+        bat += sorted((roster.bat_value(p) for p in t.players if p.pos != 1), reverse=True)[:11]
+        pit += sorted((roster.value(p) for p in t.players if p.pos == 1), reverse=True)[:13]
+    ps = list(w.players.values())
+    count = collections.Counter(p.role or p.pos for p in ps)
+    abil = {k: mean(getattr(p, k) for p in ps if p.first and (p.pos == 1) == (k in PIT_ABIL)) for k in BAT_ABIL + PIT_ABIL}
+    return dict(abil=abil, bat=mean(bat), batmax=max(bat), pit=mean(pit), pitmax=max(pit), age=mean(map(w.age, ps)),
+                firstage=mean(w.age(p) for p in ps if p.first), old=sum(w.age(p) >= 35 for p in ps),
+                young=sum(w.age(p) <= 22 and p.first for p in ps),
+                size=len(ps) / 12, count=[count[k] / 12 for k in ('SP', 'RP', 2, 3, 4, 5, 6, 7, 8, 9)],
+                sd=statistics.pstdev(mean(sorted(map(roster.value, t.players), reverse=True)[:28]) for t in w.teams.values()))
+
+
+def run(args):
+    seed, years, fast = args
+    d = tempfile.mkdtemp(prefix='bblong')
+    path = os.path.join(d, 'x.db')
+    t0 = time.time()
+    w = world.new_world(path, seed)
+    rows, q = [], w.con.execute
+    for _ in range(years):
+        row = snapshot(w)
+        y = w.year
+        if fast:
+            for t in w.teams.values():
+                t.w = w.rng.randint(50, 90)
+                t.l = 140 - t.w
+            for step in (offseason.departures, offseason.draft, offseason.foreigners, offseason.new_year):
+                step(w)
+                w.flush()
+        else:
+            while w.year == y:
+                season.advance_day(w)
+            check_season(w, y)
+            row |= dict(q("""SELECT 1.0*SUM(h)/SUM(ab) avg, SUM(r)/12.0 r, SUM(hr)/12.0 hr, SUM(so)/12.0 so, SUM(bb)/12.0 bb,
+                MAX(hr) hrmax, SUM(sb)/12.0 sb FROM season_bat WHERE year=? AND lv=1""", (y,)).fetchone())
+            row |= dict(q('SELECT 27.0*SUM(er)/SUM(outs) era, MAX(w) wmax, MAX(so) somax FROM season_pit WHERE year=? AND lv=1', (y,)).fetchone())
+            row['top'] = mean(r[0] for r in q('SELECT 1.0*w/(w+l) FROM team_season WHERE year=? AND rank=1', (y,)))
+            row['last'] = mean(r[0] for r in q('SELECT 1.0*w/(w+l) FROM team_season WHERE year=? AND rank=6', (y,)))
+        rows.append(row)
+    out = dict(rows=rows, sec=time.time() - t0)
+    out['ages'] = [r[0] for r in q("SELECT p.left_year - CAST(substr(p.birth, 1, 4) AS INT) FROM player p WHERE status='retired' AND origin!='外国人'")]
+    out['picks'] = q('SELECT COUNT(*) FROM draft').fetchone()[0] / years / 12
+    out['kinds'] = {k: n / years for k, n in q('SELECT kind, COUNT(*) FROM event GROUP BY 1')}
+    if not fast:
+        out['champs'] = [r[0] for r in q("SELECT COUNT(x.rank) FROM team t LEFT JOIN team_season x ON x.team_id=t.id AND x.rank=1 GROUP BY t.id")]
+        out['js'] = q("""SELECT COUNT(*) FROM series s JOIN team_season x ON x.year=s.year AND x.team_id=s.winner
+            WHERE kind='JS' AND x.rank=1""").fetchone()[0]
+        out['cs'] = q("SELECT COUNT(*) FROM series WHERE kind='C2' AND winner=low").fetchone()[0]
+        out['tot'] = {}
+        for t, ks in (('season_bat', ('g', 'h', 'hr', 'rbi', 'sb')), ('season_pit', ('g', 'w', 'sv', 'so', 'hld'))):
+            for k in ks:
+                out['tot'][t[7:] + ' ' + k] = [r[0] for r in q(f'SELECT SUM({k}) FROM {t} WHERE lv=1 GROUP BY player_id ORDER BY 1 DESC LIMIT 5')]
+        out['rookie'] = q("SELECT note FROM award WHERE kind='新人王' ORDER BY year").fetchall()
+        out['rookie'] = [r[0] for r in out['rookie']]
+        out['mvp'] = [r[0] for r in q("SELECT note FROM award WHERE kind='MVP' ORDER BY year")]
+        out['mvprank'] = [r[0] for r in q("""SELECT x.rank FROM award a JOIN team_season x ON x.year=a.year AND x.team_id=a.team_id
+            WHERE kind='MVP'""")]
+    w.con.close()
+    out['mb'] = os.path.getsize(path) / 1e6
+    for f in os.listdir(d):
+        os.remove(os.path.join(d, f))
+    os.rmdir(d)
+    return out
+
+
+def main():
+    args = [a for a in sys.argv[1:] if a != '--fast']
+    years, n, s0 = (int(a) for a in args + ['20', '6', '1'][len(args):])
+    fast = '--fast' in sys.argv
+    with concurrent.futures.ProcessPoolExecutor(min(n, max(1, (os.cpu_count() or 2) // 2))) as ex:
+        res = list(ex.map(run, [(s, years, fast) for s in range(s0, s0 + n)]))
+    print(f'{years}年 × {n}  1世界 {mean(r["sec"] for r in res):.0f}秒  {res[0]["mb"]:.0f}MB')
+    keys = [k for k in res[0]['rows'][0] if k not in ('count', 'abil')]
+    print('年   ' + ''.join(f'{k:>9}' for k in keys))
+    step = max(1, years // 8)
+    for i in range(0, years, step):
+        rs = [r['rows'][j] for r in res for j in range(i, min(years, i + step))]
+        print(f'{i + 1:3}〜' + ''.join(f'{mean(r[k] for r in rs):9.3f}' for k in keys))
+    print('一軍の能力の平均  ' + ''.join(f'{k:>6}' for k in BAT_ABIL + PIT_ABIL))
+    for i in range(0, years, step):
+        rs = [r['rows'][j]['abil'] for r in res for j in range(i, min(years, i + step))]
+        print(f'{i + 1:3}〜             ' + ''.join(f'{mean(r[k] for r in rs):6.1f}' for k in BAT_ABIL + PIT_ABIL))
+    print('最後の年の人数(先発 救援 捕 一 二 三 遊 左 中 右)', [round(mean(r['rows'][-1]['count'][i] for r in res), 1) for i in range(10)])
+    ages = [a for r in res for a in r['ages']]
+    print(f'去る年齢 平均{mean(ages):.1f} 最高{max(ages)}  指名 {mean(r["picks"] for r in res):.1f}人/球団')
+    print('年あたりのニュース', {k: round(v, 1) for k, v in res[0]['kinds'].items()})
+    if fast:
+        return
+    for r in res:
+        print('優勝回数', sorted(r['champs'], reverse=True), ' 日本一がリーグ1位', r['js'], ' CSの下克上', r['cs'])
+    for k in res[0]['tot']:
+        print(f'  通算 {k:8}', [r['tot'][k][:3] for r in res])
+    print('新人王', res[0]['rookie'][:12])
+    print('MVP', res[0]['mvp'][:12], collections.Counter(x for r in res for x in r['mvprank']))
+
+
+if __name__ == '__main__':
+    main()

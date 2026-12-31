@@ -31,6 +31,9 @@ header button { background: transparent; color: var(--mast-text); border-color: 
 header button:hover:enabled { background: rgba(255, 255, 255, .12); }
 header button.primary { background: var(--mast-text); color: #1b2a45; font-weight: 700; }
 header button.primary:hover:enabled { background: #fff; }
+header .years { display: flex; }
+header .years input { width: 52px; border-radius: 4px 0 0 4px; background: transparent; color: inherit; border-color: rgba(255, 255, 255, .35); }
+header .years button { border-radius: 0 4px 4px 0; border-left: 0; }
 header :focus-visible { outline-color: var(--current); }
 kbd { font: inherit; font-size: 11px; padding: 0 4px; border: 1px solid currentColor; border-radius: 3px; opacity: .7; }
 #progress { position: relative; height: 18px; background: rgba(255, 255, 255, .12); font-size: 12px; text-align: center; line-height: 18px; }
@@ -96,6 +99,10 @@ a.gcard:hover { text-decoration: none; border-color: var(--link); }
 .abil .m { height: 6px; background: var(--head); border-radius: 3px; overflow: hidden; }
 .abil .m i { display: block; height: 100%; background: var(--action); }
 .abil b { float: right; }
+.series { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 14px; margin-bottom: 10px; }
+.series h3 { margin: 0 0 6px; }
+.series .vs { font-size: 16px; margin-bottom: 8px; }
+.series .vs b { margin: 0 8px; }
 .half { margin: 10px 0 2px; font-weight: 700; }
 .play { display: grid; grid-template-columns: 110px minmax(110px, 170px) 1fr; gap: 8px; padding: 2px 0; border-bottom: 1px solid var(--line); }
 .play .rs { color: var(--score); font-weight: 700; }

@@ -2,6 +2,7 @@
 
 時間を進める計算は別スレッドで1日ずつ行う。そのあいだも画面からデータを読めるよう、ロックは1日単位で取る。
 """
+import datetime
 import http.server
 import json
 import os
@@ -13,7 +14,7 @@ import traceback
 import urllib.parse
 import webbrowser
 
-from . import api, season, world
+from . import api, season, stats, world
 from .model import World
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -21,6 +22,7 @@ WEB = os.path.join(HERE, 'web')
 SAVE_DIR = os.path.join(os.path.dirname(HERE), 'save')
 # Windows とそれ以外を同じ手元から使っても番号が重ならないように分けている
 PORT = 8370 if os.name == 'nt' else 28370
+FIRST_YEAR = 2027       # 見始める年度。前史を作るときは、その分だけ前から始める
 EXTS = ('', '-wal', '-shm')
 TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css'}
 
@@ -61,21 +63,37 @@ class App:
             self.w.con.close()
             self.w = None
 
-    def advance(self, until):
+    def advance(self, until, years=1):
         self.idle()
         w = self.w
-        days = {'day': 1, 'week': 7, 'month': 30, 'season': 400}[until]
-        job = self.job = dict(done=0, total=w.con.execute("SELECT COUNT(DISTINCT date) FROM game WHERE status='予定'").fetchone()[0]
-                              if until == 'season' else days, label='', stop=False, finished=False, error=None)
+        start, phase = w.date, w.phase
+        if until == 'phase':
+            # 区切りまで。オフは開幕の前日まで
+            days = {'season': (datetime.date(w.year, 10, 1) - start).days, 'post': 30, 'off': 150}[phase]
+        else:
+            days = {'day': 1, 'week': 7, 'month': 30}.get(until) or \
+                (start.replace(year=start.year + years, day=min(start.day, 28)) - start).days
+        job = self.job = dict(done=0, total=max(1, days), label='', stop=False, finished=False, error=None)
+
+        def eve():
+            tomorrow = (w.date + datetime.timedelta(1)).isoformat()
+            return w.phase == 'off' and w.con.execute("SELECT 1 FROM game WHERE status='予定' AND date=?", (tomorrow,)).fetchone()
+
+        def reached():
+            if until == 'phase':
+                return w.phase != phase or eve()
+            if until == 'before':
+                return w.year == FIRST_YEAR and eve()
+            return job['done'] >= days
 
         def run():
             try:
-                for _ in range(days):
-                    if job['stop'] or w.over:
-                        break
+                while not job['stop']:
                     with self.lock:
-                        season.advance_day(w)
-                    job['done'] += 1
+                        (season.advance_step if until == 'day' else season.advance_day)(w)
+                        job['done'] = 1 if until == 'day' else (w.date - start).days
+                        if reached():
+                            break
                     job['label'] = api.day_label(w.date)
                     time.sleep(.001)    # ロックを画面の読み出しに譲る
             except Exception as e:  # noqa: BLE001
@@ -119,15 +137,24 @@ class App:
                 return dict(no_world=True)
             w = self.w
             if ep == 'leaders':
-                return api.leaders(w, q.get('kind'), 2 if q.get('lv') == '2' else 1)
+                return api.leaders(w, q.get('kind'), 2 if q.get('lv') == '2' else 1, q.get('year'))
             if ep == 'news':
                 kind = q.get('kind')
                 return dict(rows=api.news(w, 'kind=?' if kind else '1', (kind,) if kind else (), 300))
             if ep == 'standings':
-                return dict(leagues=api.standings(w))
+                y = int(q.get('year') or w.year)
+                now = y == w.year
+                return dict(year=y, years=api.years(w), live=now, leagues=api.standings(w) if now else api.past_standings(w, y),
+                            series=api.series(w, y))
+            if ep == 'titles':
+                return api.titles(w, q.get('year'))
+            if ep == 'draft':
+                return api.draft(w, q.get('year'))
+            if ep == 'records':
+                return dict(rows=stats.records(w))
             if ep == 'calendar':
-                return api.calendar(w, q.get('month') or max(w.date.isoformat()[:7], f'{w.year}-03'))
-            simple = {'status': api.status, 'home': api.home, 'titles': api.titles}
+                return api.calendar(w, q.get('month') or api.month_now(w))
+            simple = {'status': api.status, 'home': api.home, 'history': api.history}
             if ep in simple:
                 return simple[ep](w)
             one = {'day': (api.day, 'date', str), 'game': (api.game, 'id', int), 'team': (api.team, 'id', int),
@@ -153,9 +180,17 @@ class App:
                     seed = int(b.get('seed') or time.time_ns() // 1000 % 1000000)
                 except ValueError:
                     raise UserError('シードは整数で入れてください') from None
-                w = world.new_world(path, seed)
+                try:
+                    before = int(b.get('before') or 0)
+                except ValueError:
+                    before = -1
+                if not 0 <= before <= 50:
+                    raise UserError('前史の年数は0〜50で入れてください')
+                w = world.new_world(path, seed, FIRST_YEAR - before)
                 self.close()
                 self.w = w
+                if before:
+                    self.advance('before', before)
             elif ep == 'load':
                 try:
                     self.open(self.path(b.get('file')))
@@ -164,9 +199,12 @@ class App:
             elif self.w is None:
                 raise UserError('セーブが開かれていません')
             elif ep == 'advance':
-                if b.get('until') not in ('day', 'week', 'month', 'season'):
+                if b.get('until') not in ('day', 'week', 'month', 'phase', 'year'):
                     raise UserError('進める長さが正しくありません')
-                self.advance(b['until'])
+                years = b.get('years', 1)
+                if type(years) is not int or not 1 <= years <= 100:
+                    raise UserError('年数は1〜100で入れてください')
+                self.advance(b['until'], years)
             elif ep == 'copy':
                 dst = self.path(b.get('name'), new=True)
                 self.w.con.execute('PRAGMA wal_checkpoint(TRUNCATE)')

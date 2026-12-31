@@ -70,6 +70,8 @@ def starter(w, t):
     cands = [p for p in t.players if p.first and p.role == 'SP' and not p.inj_until]
     limit = (w.date - datetime.timedelta(REST_START)).isoformat()
     ready = [p for p in cands if p.last_start <= limit]
+    if ready and w.phase == 'post':     # 短期決戦では、使える中で一番良い投手
+        return max(ready, key=seen)
     if ready:
         return min(ready, key=lambda p: (p.last_start, -seen(p)))
     # 全員が間隔不足なら、中継ぎの中で一番長く投げられて疲れていない投手に任せる

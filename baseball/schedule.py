@@ -83,7 +83,7 @@ def make(w):
 def postpone(w, game):
     """雨天中止。両球団とも試合のない、9月以降の最初の日に回す"""
     d = max(w.date + DAY, datetime.date(w.year, 9, 6))
-    while w.con.execute("SELECT 1 FROM game WHERE date=? AND status!='中止' AND (home IN (?,?) OR away IN (?,?))",
+    while w.con.execute("SELECT 1 FROM game WHERE date=? AND status!='中止' AND kind='R' AND (home IN (?,?) OR away IN (?,?))",
                         (d.isoformat(), game['home'], game['away'], game['home'], game['away'])).fetchone():
         d += DAY
     w.con.execute("UPDATE game SET status='中止' WHERE id=?", (game['id'],))

@@ -12,17 +12,19 @@ sys.stdout.reconfigure(encoding='utf-8')
 from baseball import season, world  # noqa: E402
 from baseball.model import World  # noqa: E402
 
+TABLES = ('player', 'team', 'game', 'pa', 'event', 'season_bat', 'season_pit', 'series', 'award', 'draft', 'team_season')
+
 
 def run(path, seed, reopen):
     w = world.new_world(path, seed)
     n = 0
-    while not w.over:
+    while w.year == w.start_year or w.phase == 'off':     # 2年目の開幕まで
         season.advance_day(w)
         n += 1
         if reopen and n % 40 == 0:
             w.con.close()
             w = World.load(path)
-    rows = [[tuple(r) for r in w.con.execute(f'SELECT * FROM {t}')] for t in ('player', 'team', 'game', 'pa', 'event', 'season_bat', 'season_pit')]
+    rows = [[tuple(r) for r in w.con.execute(f'SELECT * FROM {t}')] for t in TABLES]
     w.con.close()
     return rows
 

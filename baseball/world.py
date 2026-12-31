@@ -9,9 +9,9 @@ PITCHERS = {'SP': 16, 'RP': 17}
 FIELDERS = {2: 6, 3: 3, 4: 5, 5: 4, 6: 5, 7: 3, 8: 4, 9: 3}
 FOREIGN_P, FOREIGN_B = 2, 2     # 上に加える外国人(一軍登録の上限5人・出場選手4人の範囲に収まる数)
 
-AGES = [(18, 22, 25), (23, 26, 28), (27, 30, 23), (31, 34, 16), (35, 39, 8)]
+AGES = [(19, 22, 25), (23, 26, 28), (27, 30, 23), (31, 34, 16), (35, 39, 8)]
 # 年齢ごとの総合力の平均。30歳以降も下がらないのは、力の落ちた選手が球界に残っていないため
-LEVEL_BY_AGE = [(18, 28), (20, 33), (22, 37), (24, 41), (27, 44), (30, 45), (39, 45)]
+LEVEL_BY_AGE = [(19, 28), (20, 32), (22, 37), (24, 41), (27, 44), (30, 45), (39, 45)]
 LEVEL_SD = 6.0
 TOOL_SD = 7.5
 TEAM_SD = 0.8       # 球団ごとの選手層の差
@@ -36,30 +36,13 @@ def level_mean(age):
     return LEVEL_BY_AGE[-1][1]
 
 
-def make_player(w, pid, team, pos, role, used, quality, foreign=False):
-    rng = w.rng
-    if foreign:
-        age = rng.randint(26, 34)
-        level = rng.gauss(48, 6)
-    else:
-        lo, hi, _ = rng.choices(AGES, [a[2] for a in AGES])[0]
-        age = rng.randint(lo, hi)
-        level = rng.gauss(level_mean(age), LEVEL_SD) + quality
-        if rng.random() < STAR_RATE:
-            level += rng.uniform(5, 11)
-    p = Player(id=pid, team_id=team.id, pos=pos, role=role)
-    birth_year = w.year - age      # age は今年度に迎える年齢
-    p.birth = (datetime.date(birth_year, 4, 2) + datetime.timedelta(rng.randrange(260))).isoformat()
-    entry_age = min(age, rng.choices([18, 22, 24], [40, 38, 22])[0])
-    if foreign:
-        p.name, p.origin, p.home = names.foreigner(rng, used), '外国人', rng.choice(data.COUNTRIES)
-        p.entry_year = w.year - rng.choice([0, 0, 1, 1, 2, 3])
-    else:
-        p.name, p.home = names.person(rng, used), rng.choice(data.PREFS)
-        p.origin = '高校' if entry_age < 22 else '大学' if entry_age < 24 else '社会人'
-        p.entry_year = birth_year + entry_age
-        if entry_age == 18:
-            p.entry_year += 1 if p.entry_year < w.year else 0
+def make_player(w, team_id, pos, role, name, origin, age, level, gap, entry_year, home=None):
+    """選手を1人作る。level は総合力、gap は伸びしろ、age は今年度に迎える年齢"""
+    rng, foreign = w.rng, origin == '外国人'
+    p = Player(id=None, team_id=team_id, pos=pos, role=role, name=name, origin=origin, entry_year=entry_year, number=None)
+    p.birth = (datetime.date(w.year - age, 4, 2) + datetime.timedelta(rng.randrange(260))).isoformat()
+    p.home = home or rng.choice(data.PREFS)
+    p.gap, p.peak = round(gap, 1), round(rng.gauss(27.2, 1.3))
 
     def tool(bias=0.0):
         return clamp(level + bias + rng.gauss(0, TOOL_SD))
@@ -82,7 +65,8 @@ def make_player(w, pid, team, pos, role, used, quality, foreign=False):
         r = rng.random()
         p.bats = 'L' if p.throws == 'L' or r < .36 else 'S' if r < .40 else 'R'
         for k, bias in zip(('con', 'pow', 'eye', 'spd', 'fld', 'arm'), POS_BIAS[pos]):
-            setattr(p, k, tool(bias + (8 if foreign and k == 'pow' else -5 if foreign and k in ('spd', 'fld') else 0)))
+            early = gap * .7 if k in ('spd', 'arm') else 0      # 走力と肩は、伸びしろの大半が最初から出ている
+            setattr(p, k, tool(bias + early + (8 if foreign and k == 'pow' else -5 if foreign and k in ('spd', 'fld') else 0)))
         p.stu = p.ctl = p.brk = p.sta = 1.0
         p.apt = {pos: 1.0}
         for q, (prob, lo, hi) in data.SUB_POS[pos].items():
@@ -95,10 +79,36 @@ def make_player(w, pid, team, pos, role, used, quality, foreign=False):
     return p
 
 
-def give_numbers(rng, players):
-    """背番号。力のある選手ほど小さい番号になりやすい"""
+def make_foreigner(w, team, pit, used, entry_year):
+    rng = w.rng
+    pos, role = (1, rng.choice(['SP', 'RP'])) if pit else (rng.choice([3, 3, 5, 7, 7, 9]), '')
+    p = make_player(w, team.id, pos, role, names.foreigner(rng, used), '外国人', rng.randint(26, 33), rng.gauss(48, 6), 0, entry_year,
+                    rng.choice(data.COUNTRIES))
+    p.id = w.new_id()
+    return p
+
+
+def make_native(w, team, pos, role, used, quality):
+    """世界の最初からいる日本人選手。年齢に見合った力と伸びしろを持つ"""
+    rng = w.rng
+    lo, hi, _ = rng.choices(AGES, [a[2] for a in AGES])[0]
+    age = rng.randint(lo, hi)
+    level = rng.gauss(level_mean(age), LEVEL_SD) + quality
+    if rng.random() < STAR_RATE:
+        level += rng.uniform(5, 11)
+    origin, drafted = rng.choices([('高校', 18), ('大学', 22), ('社会人', 24)], [40, 38, 22])[0]
+    if age <= drafted:
+        origin, drafted = ('高校', 18) if age < 23 else ('大学', 22)
+    gap = max(0.0, rng.gauss((27 - age) * 1.8, 4)) if age < 27 else 0.0
+    p = make_player(w, team.id, pos, role, names.person(rng, used), origin, age, level, gap, w.year - age + drafted + 1)
+    p.id = w.new_id()
+    return p
+
+
+def give_numbers(rng, players, mates=()):
+    """背番号。力のある選手ほど小さい番号になりやすい。mates はすでに番号のある同僚"""
     free = {True: [*range(11, 70)], False: [*range(0, 10), *range(22, 70)]}   # 投手, 野手
-    taken = set()
+    taken = {p.number for p in mates}
     for p in sorted(players, key=lambda p: -roster.value(p) + rng.gauss(0, 6)):
         cands = [n for n in free[p.pos == 1] if n not in taken] or [n for n in range(100) if n not in taken]
         p.number = cands[min(len(cands) - 1, int(rng.expovariate(1 / 5)))]
@@ -115,23 +125,21 @@ def even_out(w):
                 setattr(p, k, clamp(getattr(p, k) + (mean - v) * EVEN))
 
 
-def new_world(path, seed):
+def new_world(path, seed, start_year=2027):
     w = World(db.create(path), path)
     w.rng.seed(seed)
+    w.year = w.start_year = start_year
     db.set_meta(w.con, seed=seed)
-    used, pid = set(), 0
+    used = set()
     for i, (name, short, league, color, park, roof, pf_hr, pf_hit) in enumerate(data.TEAMS, 1):
         t = w.teams[i] = Team(id=i, name=name, short=short, league=league, color=color, park=park, roof=int(roof),
                               pf_hr=pf_hr, pf_hit=pf_hit)
         quality = w.rng.gauss(0, TEAM_SD)
-        jobs = [(1, role, False) for role, n in PITCHERS.items() for _ in range(n)]
-        jobs += [(pos, '', False) for pos, n in FIELDERS.items() for _ in range(n)]
-        jobs += [(1, w.rng.choice(['SP', 'RP']), True) for _ in range(FOREIGN_P)]
-        jobs += [(w.rng.choice([3, 3, 5, 7, 7, 9]), '', True) for _ in range(FOREIGN_B)]
-        for pos, role, foreign in jobs:
-            pid += 1
-            p = w.players[pid] = make_player(w, pid, t, pos, role, used, quality, foreign)
-            t.players.append(p)
+        t.players = [make_native(w, t, 1, role, used, quality) for role, n in PITCHERS.items() for _ in range(n)]
+        t.players += [make_native(w, t, pos, '', used, quality) for pos, n in FIELDERS.items() for _ in range(n)]
+        t.players += [make_foreigner(w, t, pit, used, w.year - w.rng.choice([0, 0, 1, 1, 2]))
+                      for pit, n in ((True, FOREIGN_P), (False, FOREIGN_B)) for _ in range(n)]
+        w.players.update({p.id: p for p in t.players})
     even_out(w)
     for t in w.teams.values():
         give_numbers(w.rng, t.players)

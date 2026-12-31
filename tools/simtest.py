@@ -24,31 +24,35 @@ REAL = {'avg': .244, 'r': 476, 'd': 193, 't': 21, 'hr': 90, 'bb': 389, 'hbp': 50
         'sh': 101, 'sf': 31, 'gdp': 94, 'era': 3.06, 'cg': 7, 'sho': 16, 'sv': 38, 'hld': 122}
 
 
-def check(w):
-    """1シーズンを終えた世界の記録に食い違いがないか"""
+def check_season(w, year):
+    """終わったシーズンの記録に食い違いがないか"""
     q = w.con.execute
-    for t in w.teams.values():
-        assert t.games == 143, (t.name, t.games)
-    for lg in 'EW':
-        ts = [t for t in w.teams.values() if t.league == lg]
-        assert all(q("SELECT COUNT(*) FROM game WHERE status='終了' AND home=?", (t.id,)).fetchone()[0] in (71, 72) for t in ts)
-    assert not q("""SELECT 1 FROM (SELECT date, home x FROM game WHERE status='終了' UNION ALL
-        SELECT date, away FROM game WHERE status='終了') GROUP BY date, x HAVING COUNT(*)>1""").fetchall(), '同じ日に2試合'
+    for r in q('SELECT * FROM team_season WHERE year=?', (year,)):
+        assert r['w'] + r['l'] + r['t'] == 143, dict(r)
+        n = q("SELECT COUNT(*) FROM game WHERE year=? AND kind='R' AND status='終了' AND home=?", (year, r['team_id'])).fetchone()[0]
+        assert n in (71, 72), n
+    assert not q("""SELECT 1 FROM (SELECT date, home x FROM game WHERE year=:y AND status='終了' UNION ALL
+        SELECT date, away FROM game WHERE year=:y AND status='終了') GROUP BY date, x HAVING COUNT(*)>1""", dict(y=year)).fetchall(), '同じ日に2試合'
     # 打者の得点・投手の失点・スコアが一致する
-    assert not q("""SELECT g.id FROM game g WHERE status='終了' AND (
+    assert not q("""SELECT g.id FROM game g WHERE year=? AND status='終了' AND (
         hs != (SELECT SUM(r) FROM bat_line b WHERE b.game_id=g.id AND b.team_id=g.home) OR
         hs != (SELECT SUM(r) FROM pit_line b WHERE b.game_id=g.id AND b.team_id=g.away) OR
         aws != (SELECT SUM(r) FROM bat_line b WHERE b.game_id=g.id AND b.team_id=g.away) OR
         hs+aws != (SELECT SUM(runs) FROM pa b WHERE b.game_id=g.id) OR
-        (hs=aws) != (win IS NULL) OR (hs=aws) != (lose IS NULL))""").fetchall(), '得点の食い違い'
-    # 1試合ごとの記録の合計が、通算と一致する
-    for season_t, line, cols in (('season_bat', 'bat_line', BAT), ('season_pit', 'pit_line', PIT)):
-        sums = ','.join(f'SUM({c})' for c in cols)
-        a = {r[0]: tuple(r)[1:] for r in q(f'SELECT player_id,{sums} FROM {line} GROUP BY 1')}
-        b = {r[0]: tuple(r)[1:] for r in q(f'SELECT player_id,{",".join(cols)} FROM {season_t} WHERE lv=1')}
+        (hs=aws) != (win IS NULL) OR (hs=aws) != (lose IS NULL))""", (year,)).fetchall(), '得点の食い違い'
+    # 公式戦の1試合ごとの記録の合計が、シーズン成績と一致する
+    for table, line, cols in (('season_bat', 'bat_line', BAT), ('season_pit', 'pit_line', PIT)):
+        sums = ','.join(f'SUM(l.{c})' for c in cols)
+        a = {r[0]: tuple(r)[1:] for r in q(f"SELECT player_id,{sums} FROM game g JOIN {line} l ON l.game_id=g.id "
+                                           "WHERE g.year=? AND g.kind='R' GROUP BY 1", (year,))}
+        b = {r[0]: tuple(r)[1:] for r in q(f'SELECT player_id,{",".join(cols)} FROM {table} WHERE lv=1 AND year=?', (year,))}
         assert a == b, line
-    assert not q('SELECT 1 FROM bat_line WHERE pa != ab+bb+hbp+sh+sf OR h > ab').fetchall(), '打席の内訳'
-    assert not q('SELECT 1 FROM pit_line WHERE er > r').fetchall(), '自責点が失点より多い'
+    assert not q('SELECT 1 FROM season_bat WHERE year=? AND lv=1 AND (pa != ab+bb+hbp+sh+sf OR h > ab)', (year,)).fetchall(), '打席の内訳'
+    assert not q('SELECT 1 FROM season_pit WHERE year=? AND er > r', (year,)).fetchall(), '自責点が失点より多い'
+    # ポストシーズンまで終わっていれば、5つのシリーズすべてに勝者がいる
+    ss = q('SELECT * FROM series WHERE year=?', (year,)).fetchall()
+    if w.year > year or w.phase == 'off':
+        assert len(ss) == 5 and all(s['winner'] for s in ss), [dict(s) for s in ss]
 
 
 def run(seed):
@@ -56,14 +60,14 @@ def run(seed):
     t0 = time.time()
     w = world.new_world(path, seed)
     firsts = []
-    while not w.over:
+    while w.phase == 'season':
         season.advance_day(w)
         for t in w.teams.values():
             n = sum(p.first for p in t.players)
             firsts.append(n)
         assert w.date < datetime.date(w.year, 11, 15), '日程が終わらない'
     sec = time.time() - t0
-    check(w)
+    check_season(w, w.year)
     q = w.con.execute
     out = {'sec': sec, 'first': (min(firsts), max(firsts)), 'end': w.date.isoformat()}
     out['bat'] = [dict(r) for r in q(f'SELECT team_id,{",".join(f"SUM({c}) {c}" for c in BAT)} FROM bat_line GROUP BY 1')]
