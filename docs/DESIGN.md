@@ -82,6 +82,7 @@
 ### 移籍と年俸(`market.py`)
 
 - 球団の評価は2つ。`grade` は将来性も含めた選手そのものの評価、`need` はその選手が入ると主力の一番下がどれだけ良くなるか
+- `lack` は主力が12球団の平均より何点弱いか。手薄な球団ほど、外国人の補強に力が入り、FA の選手に選ばれやすく、その側(投手か野手)の選手をトレードで高く評価する。勝率を一番大きく左右するのは主力野手の力の差なので、これで同じ球団ばかりが勝つのを防ぐ
 - 引退以外で球団を離れる選手は、必要とする球団があれば移る(`pick_up`)。なければ球界を去る
 - 登録日数は `since`(登録された日)から抹消までを `days` に足し、年度替わりに145日を上限として `service` に入れる。数えるのは公式戦の間だけ
 - FA は宣言(`fa_declare`)と行き先の決定(`fa_sign`)に分かれる。元の球団での年俸が3位までなら A、10位までなら B ランクで、移籍先は人的補償か金銭で補償する
@@ -114,6 +115,6 @@
 | 年齢構成 | `offseason.FALL`・`FALL_STEP`、`departures` の引退の確率 |
 | 能力の長期の水準 | `offseason.CLASSES`・`LEVEL_TARGET`。`longtest.py --fast` で確かめる |
 | 移籍の数 | `market.FA_RATE`・`TRADE_WEEKLY`・`TRADES_OFF`・`POSTING_RATE` |
-| 優勝の偏り | `market.appeal` の重み、`fa_declare` の割合 |
+| 優勝の偏り | `market.HELP_FOREIGN`・`HELP_FA`・`HELP_TRADE`。`longtest.py --fast` の `sd`(戦力差。勝ち数に換算)で比べる。優勝回数は運のぶれが大きく、完全に互角でも30年で最多の球団は9回ほどになる |
 | 殿堂入りの人数 | `hall.LINE`・`score` |
 | 規定打席に届く人数 | `roster.lineup` の休養の割合とゆれ |

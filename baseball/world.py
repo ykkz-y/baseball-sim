@@ -79,10 +79,11 @@ def make_player(w, team_id, pos, role, name, origin, age, level, gap, entry_year
     return p
 
 
-def make_foreigner(w, team, pit, used, entry_year):
+def make_foreigner(w, team, pit, used, entry_year, better=0, pos=None):
+    """外国人選手。better は力に足す点、pos は決まっていればその守備位置"""
     rng = w.rng
-    pos, role = (1, rng.choice(['SP', 'RP'])) if pit else (rng.choice([3, 3, 5, 7, 7, 9]), '')
-    p = make_player(w, team.id, pos, role, names.foreigner(rng, used), '外国人', rng.randint(26, 33), rng.gauss(48, 6), 0, entry_year,
+    pos, role = (1, rng.choice(['SP', 'RP'])) if pit else (pos or rng.choice([3, 3, 5, 7, 7, 9]), '')
+    p = make_player(w, team.id, pos, role, names.foreigner(rng, used), '外国人', rng.randint(26, 33), rng.gauss(48, 6) + better, 0, entry_year,
                     rng.choice(data.COUNTRIES))
     p.id = w.new_id()
     p.salary = market.pay(max(4000, market.base_salary(p) * 1.3))

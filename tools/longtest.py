@@ -15,7 +15,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.stdout.reconfigure(encoding='utf-8')
 
-from baseball import offseason, roster, season, world  # noqa: E402
+from baseball import market, offseason, roster, season, world  # noqa: E402
 from baseball.model import BAT_ABIL, PIT_ABIL  # noqa: E402
 from simtest import check_season  # noqa: E402
 
@@ -23,8 +23,10 @@ mean = statistics.mean
 
 
 def strength(t):
-    """一軍級の選手の平均の力"""
-    return mean(sorted(map(roster.value, t.players), reverse=True)[:28])
+    """1年の勝ち数に直した戦力。係数は、試合ありで回した球団の力と勝率の回帰から"""
+    def top(key, n):
+        return mean(sorted((roster.value(p) for p in t.players if (p.role or 'B') == key), reverse=True)[:n])
+    return top('SP', 6) * 1.4 + top('RP', 7) * .7 + top('B', 10) * 3.8
 
 
 def snapshot(w):
@@ -62,8 +64,8 @@ def run(args):
         y = w.year
         if fast:
             avg = mean(map(strength, w.teams.values()))
-            for t in w.teams.values():      # 戦力1点でおよそ5勝、運で6勝ほどぶれる
-                t.w = min(110, max(30, round(70 + (strength(t) - avg) * 5 + w.rng.gauss(0, 6))))
+            for t in w.teams.values():      # 運で6勝ほどぶれる
+                t.w = min(110, max(30, round(70 + strength(t) - avg + w.rng.gauss(0, 6))))
                 t.l = 140 - t.w
             for lg in 'EW':
                 champs[w.standings(lg)[0].id] += 1
@@ -73,7 +75,10 @@ def run(args):
             w.date = datetime.date(y, 10, 31)
             for day, step in sorted(offseason.calendar(w).items()):
                 w.date = day
-                if step not in ('awards', 'contracts'):     # 成績が要るもの
+                if step == 'contracts':     # 成績がないので、年俸は力から決める
+                    for p in w.players.values():
+                        p.salary = market.base_salary(p)
+                elif step != 'awards':
                     offseason.STEPS[step](w)
                 w.flush()
         else:
@@ -126,11 +131,11 @@ def main():
         res = list(ex.map(run, [(s, years, fast) for s in range(s0, s0 + n)]))
     print(f'{years}年 × {n}  1世界 {mean(r["sec"] for r in res):.0f}秒  {res[0]["mb"]:.0f}MB')
     keys = [k for k in res[0]['rows'][0] if k not in ('count', 'abil')]
-    print('年   ' + ''.join(f'{k:>9}' for k in keys))
+    print('年   ' + ''.join(f'{k:>10}' for k in keys))
     step = max(1, years // 8)
     for i in range(0, years, step):
         rs = [r['rows'][j] for r in res for j in range(i, min(years, i + step))]
-        print(f'{i + 1:3}〜' + ''.join(f'{mean(r[k] for r in rs):9.3f}' for k in keys))
+        print(f'{i + 1:3}〜' + ''.join(f'{mean(r[k] for r in rs):10.3f}' for k in keys))
     print('一軍の能力の平均  ' + ''.join(f'{k:>6}' for k in BAT_ABIL + PIT_ABIL))
     for i in range(0, years, step):
         rs = [r['rows'][j]['abil'] for r in res for j in range(i, min(years, i + step))]

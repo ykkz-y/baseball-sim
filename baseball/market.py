@@ -17,6 +17,8 @@ TRADE_DEADLINE = (7, 31)
 TRADE_WEEKLY = .12      # シーズン中の1週間に、トレードが試みられる割合
 TRADES_OFF = 4          # オフにトレードを試みる回数
 STARTERS = {'SP': 6, 'RP': 7, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1, 9: 1}
+FOREIGN_POS = (3, 5, 7, 9)        # 外国人の野手が守る位置
+HELP_FOREIGN, HELP_FA, HELP_TRADE = 1.5, 1.5, 1.0       # 主力の手薄さ(lack)1点の重み。大きいほど戦力差が縮む
 RICH_KEEP, RICH_SD = .7, .4       # 資金力は1年ごとに前の値の RICH_KEEP 倍に戻り、RICH_SD だけぶれる
 
 
@@ -35,6 +37,23 @@ def need(t, p):
     same = sorted((roster.value(q) for q in t.players if key(q) == k and q is not p), reverse=True)
     n = STARTERS[k]
     return roster.value(p) - (same[n - 1] if len(same) >= n else 38)
+
+
+def force(t, pit):
+    """主力(投手13人か野手10人)の平均の力"""
+    top = sorted((roster.value(p) for p in t.players if (p.pos == 1) == pit), reverse=True)[:13 if pit else 10]
+    return sum(top) / len(top)
+
+
+def lack(w, t, pit):
+    """主力の手薄さ。12球団の平均より何点弱いか"""
+    return sum(force(o, pit) for o in w.teams.values()) / len(w.teams) - force(t, pit)
+
+
+def wanted(w, t, pit):
+    """外国人の補強の (力に足す点, 守備位置)。主力が手薄なほど力を入れ、野手は一番弱い位置を埋める"""
+    best = {pos: max((roster.value(p) for p in t.players if p.pos == pos), default=0) for pos in FOREIGN_POS}
+    return max(-5.0, min(5.0, lack(w, t, pit) * HELP_FOREIGN)), None if pit else min(best, key=best.get)
 
 
 def is_foreign(p):
@@ -135,7 +154,8 @@ def fa_declare(w):
                 continue
             if not has_fa(w, p) or v < line or age > 38:
                 continue
-            chance = FA_RATE + max(0, v - 57) * .02 + max(-.05, burden(w, t) * .2) + (.06 if need(t, p) < 1 else 0)
+            chance = FA_RATE + max(0, v - 57) * .05 - lack(w, t, p.pos == 1) * .05 + max(-.05, burden(w, t) * .2)
+            chance += .06 if need(t, p) < 1 else 0
             if rng.random() < chance:
                 p.fa_year, p.fa, p.dirty = w.year, 1, True
                 w.event('FA', f'{p.name}({t.name})が FA 権の行使を宣言', t.id, p.id)
@@ -150,13 +170,14 @@ def fa_sign(w):
         if v >= ABROAD_LEVEL - 2 and w.age(p) <= 33 and rng.random() < .30:
             go_abroad(w, p, 'FA で海外の球団へ')
             continue
-        offers = {old: appeal(w, old) + .6 + rng.gauss(0, 1)}
+        pit = p.pos == 1
+        offers = {old: appeal(w, old) + .6 + lack(w, old, pit) * HELP_FA + rng.gauss(0, 1)}
         pay_rank = sorted((q.salary for q in old.players if q.origin != '外国人'), reverse=True).index(p.salary) + 1
         for t in w.teams.values():
             gain = need(t, p)
             if t is old or gain < 1.5 or count.get(t, 0) >= FA_MAX or len(t.players) >= LIMIT and pay_rank > 10:
                 continue
-            offers[t] = appeal(w, t) + min(8, gain) * .5 + rng.gauss(0, 1)
+            offers[t] = appeal(w, t) + min(8, gain) * .5 + lack(w, t, pit) * HELP_FA + rng.gauss(0, 1)
         t = max(offers, key=offers.get)
         if t is old:
             p.salary = pay(p.salary * 1.1)
@@ -214,8 +235,9 @@ def returns(w):
 
 # ---------------------------------------------------------------- トレード
 
-def worth(w, t, p):
-    return grade(p) + max(-3.0, min(6.0, need(t, p))) * .6 - max(0, w.age(p) - 30) * .5
+def worth(w, t, p, short):
+    """球団 t から見た交換の価値。short は (野手, 投手) の手薄さ"""
+    return grade(p) + short[p.pos == 1] * HELP_TRADE + max(-3.0, min(6.0, need(t, p))) * .6 - max(0, w.age(p) - 30) * .5
 
 
 def try_trade(w, season=False):
@@ -230,9 +252,10 @@ def try_trade(w, season=False):
                 and p.entry_year < w.year - 1 and p.moved != w.year and roster.value(p) > 40]
     best = None
     mine = movable(a)
+    short = {t: (lack(w, t, False), lack(w, t, True)) for t in w.teams.values()}
     for b in rng.sample(others, 4):
         theirs = movable(b)
-        wa, wb = ({p: worth(w, t, p) for p in mine + theirs} for t in (a, b))
+        wa, wb = ({p: worth(w, t, p, short[t]) for p in mine + theirs} for t in (a, b))
         for p in mine:
             for q in theirs:
                 ga, gb = wa[q] - wa[p], wb[p] - wb[q]

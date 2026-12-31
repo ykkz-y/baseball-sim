@@ -176,7 +176,7 @@ def foreigners(w):
 
 
 def hire(w, t, pit, entry_year):
-    p = world.make_foreigner(w, t, pit, w.used_names(foreign=True), entry_year)
+    p = world.make_foreigner(w, t, pit, w.used_names(foreign=True), entry_year, *market.wanted(w, t, pit))
     w.players[p.id] = p
     world.give_numbers(w.rng, [p], t.players, t.retired)
     t.players.append(p)
