@@ -12,11 +12,12 @@ import threading
 import time
 import traceback
 
-from . import api, season, stats, world
+from . import api, season, stats, streaks, world
 from .model import World
 
 FIRST_YEAR = 2027       # 見始める年度。前史を作るときは、その分だけ前から始める
 EXTS = ('', '-wal', '-shm')
+WATCH_MAX = 30          # 注目に入れられる数(選手と球団のそれぞれ)
 
 
 class UserError(Exception):
@@ -150,11 +151,18 @@ class App:
                 return api.hall(w, q.get('year'))
             if ep == 'records':
                 return dict(rows=stats.records(w))
+            if ep == 'streaks':
+                return dict(rows=streaks.records(w, q.get('kind') if q.get('kind') in streaks.KINDS else 'bat'), live=w.phase == 'season')
             if ep == 'calendar':
                 return api.calendar(w, q.get('month') or api.month_now(w))
             simple = {'status': api.status, 'home': api.home, 'history': api.history}
             if ep in simple:
                 return simple[ep](w)
+            if ep == 'splits':
+                try:
+                    return api.player_splits(w, int(q['id']), q.get('year'))
+                except (KeyError, ValueError):
+                    raise UserError('見つかりません') from None
             one = {'day': (api.day, 'date', str), 'game': (api.game, 'id', int), 'team': (api.team, 'id', int),
                    'player': (api.player, 'id', int), 'search': (api.search, 'q', str)}
             if ep in one:
@@ -207,6 +215,17 @@ class App:
                 dst = self.path(b.get('name'), new=True)
                 self.w.con.execute('PRAGMA wal_checkpoint(TRUNCATE)')
                 shutil.copy(self.w.path, dst)
+            elif ep == 'watch':
+                kind, key, on = b.get('kind'), b.get('id'), bool(b.get('on'))
+                if kind not in self.w.watch or type(key) is not int:
+                    raise UserError('見つかりません')
+                try:
+                    api.find(self.w, key) if kind == 'player' else self.w.teams[key]
+                except KeyError:
+                    raise UserError('見つかりません') from None
+                if on and len(self.w.watch[kind]) >= WATCH_MAX:
+                    raise UserError(f'注目に入れられるのは{WATCH_MAX}件までです')
+                api.set_watch(self.w, kind, key, on)
             elif ep == 'team_names':
                 names = {int(k): str(v).strip() for k, v in b['names'].items()}
                 if set(names) - set(self.w.teams) or not all(0 < len(v) <= 20 for v in names.values()):

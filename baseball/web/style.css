@@ -137,3 +137,5 @@ a.gcard:hover { text-decoration: none; border-color: var(--link); }
 .legend button[aria-pressed=true] { border-color: var(--muted); }
 .chart details { margin-top: 4px; font-size: 12px; }
 .chart .tall { max-height: 260px; overflow: auto; }
+.star { font-size: 13px; font-weight: normal; vertical-align: middle; margin-left: 8px; }
+.watch > * + * { margin-top: 10px; }

@@ -15,7 +15,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.stdout.reconfigure(encoding='utf-8')
 
-from baseball import sabr, season, stats, world  # noqa: E402
+from baseball import api, sabr, season, stats, world  # noqa: E402
 from baseball.db import BAT, PIT  # noqa: E402
 from baseball.model import World  # noqa: E402
 
@@ -53,6 +53,17 @@ def check_season(w, year):
     # WAR の合計は、控えだけの球団との差の決まった数になる(球場の補正の分だけわずかにずれる)
     war = sum(r['war'] or 0 for kind, rows in (('bat', stats.batting(w, year)), ('pit', stats.pitching(w, year))) for r in sabr.add(w, kind, rows))
     assert abs(war - sabr.REPLACE * 143 * 12) < .5, f'WAR の合計 {war}'
+    # 条件別の成績を足すと、シーズン成績に戻る
+    for table, keys in (('season_bat', {k: k for k in ('pa', 'ab', 'h', 'd', 't', 'hr', 'bb', 'so')}),
+                        ('season_pit', {'pa': 'bf', 'h': 'h', 'hr': 'hr', 'bb': 'bb', 'so': 'so'})):
+        for r in q(f'''SELECT *, SUM(g) FROM {table} WHERE year=? AND lv=1 GROUP BY player_id
+                HAVING COUNT(*)=1 ORDER BY g DESC LIMIT 30''', (year,)).fetchall():
+            d = api.player_splits(w, r['player_id'], year)
+            for rows in (d['hand'], d['runner'][:2]):
+                if [x['label'] for x in rows] in (['対左投手', '対右投手'], ['対左打者', '対右打者'], ['走者なし', '走者あり']):
+                    assert all(sum(x[k] for x in rows) == r[v] for k, v in keys.items()), (r['player_id'], '条件別の成績')
+            for rows in (d['month'], d['place'], d['team']):
+                assert sum(x['g'] for x in rows) == r['g'] and sum(x['h'] for x in rows) == r['h'], (r['player_id'], '条件別の成績')
     # ポストシーズンまで終わっていれば、5つのシリーズすべてに勝者がいる
     ss = q('SELECT * FROM series WHERE year=?', (year,)).fetchall()
     if w.year > year or w.phase == 'off':

@@ -121,6 +121,8 @@ class World:
         self.clinched = {}                       # リーグ → 優勝球団の id
         self.teams, self.players = {}, {}
         self.sabr = {}          # 終わった年のリーグの平均(sabr.context が使う)
+        self.streaks = {}       # 終わった年の連続記録の上位(streaks.records が使う)
+        self.watch = {'player': [], 'team': []}     # 利用者が注目に入れた選手と球団。結果には影響しない
 
     def event(self, kind, text, team_id=None, player_id=None, game_id=None):
         self.con.execute('INSERT INTO event(date, kind, text, team_id, player_id, game_id) VALUES(?,?,?,?,?,?)',
@@ -172,6 +174,7 @@ class World:
         w.date = datetime.date.fromisoformat(m['date'])
         for k in ('year', 'phase', 'clinched', 'off_from', 'champion', 'last_id', 'start_year', 'opening'):
             setattr(w, k, m[k])
+        w.watch = m.get('watch', w.watch)
         v, state, g = m['rng']
         w.rng.setstate((v, tuple(state), g))
         for r in con.execute('SELECT * FROM team'):

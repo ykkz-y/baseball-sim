@@ -2,7 +2,7 @@
 import datetime
 import json
 
-from . import data, market, offseason, postseason, roster, sabr, schedule, stats
+from . import data, db, market, offseason, postseason, roster, sabr, schedule, splits, stats
 from .db import BAT, PIT
 from .model import BAT_ABIL, PIT_ABIL, Player
 
@@ -41,7 +41,7 @@ def status(w):
         nxt = f'次は{d.month}月{d.day}日の{plan[todo]}'
     return dict(date=w.date.isoformat(), label=day_label(w.date), next=nxt, year=w.year, start=w.start_year, phase=w.phase, until=what,
                 teams=[dict(id=t.id, name=t.name, short=t.short, league=t.league, color=t.color) for t in w.teams.values()],
-                leagues=data.LEAGUES)
+                leagues=data.LEAGUES, watch=w.watch)
 
 
 def series(w, year):
@@ -59,11 +59,15 @@ def standings(w):
         for r in w.con.execute(f'SELECT team_id, {",".join(f"SUM({c}) {c}" for c in cols)} FROM {table} WHERE year=? AND lv=1 GROUP BY 1',
                                (w.year,)):
             totals.setdefault(r['team_id'], {}).update(dict(r))
-    vs = {}
-    for h, a, hs, aws in w.con.execute("SELECT home, away, hs, aws FROM game WHERE year=? AND kind='R' AND status='終了'", (w.year,)):
+    vs, run = {}, {}        # run は連勝(正)と連敗(負)。引き分けでは途切れない
+    done = "SELECT home, away, hs, aws FROM game WHERE year=? AND kind='R' AND status='終了' ORDER BY date"
+    for h, a, hs, aws in w.con.execute(done, (w.year,)):
         for me, op, x, y in ((h, a, hs, aws), (a, h, aws, hs)):
             c = vs.setdefault((me, op), [0, 0, 0])
             c[0 if x > y else 1 if x < y else 2] += 1
+            if x != y:
+                now, step = run.get(me, 0), 1 if x > y else -1
+                run[me] = now + step if now * step > 0 else step
     out = []
     for lg, name in data.LEAGUES.items():
         ts = w.standings(lg)
@@ -75,7 +79,7 @@ def standings(w):
             rows.append(dict(id=t.id, g=t.games, w=t.w, l=t.l, t=t.t, pct=t.pct if t.games else None,
                              gb=((up.w - t.w) + (t.l - up.l)) / 2 if i else None, left=schedule.GAMES - t.games, rs=t.rs, ra=t.ra,
                              hr=d.get('hr', 0), sb=d.get('sb', 0), avg=stats.div(d.get('h', 0), d.get('ab', 0)),
-                             era=stats.div(d.get('er', 0) * 27, d.get('outs', 0)), inter=inter,
+                             era=stats.div(d.get('er', 0) * 27, d.get('outs', 0)), inter=inter, run=run.get(t.id, 0),
                              vs=[vs.get((t.id, o.id), [0, 0, 0]) for o in ts], champion=w.clinched.get(lg) == t.id))
         out.append(dict(league=lg, name=name, rows=rows))
     return out
@@ -132,7 +136,40 @@ def home(w):
                     lists.append(dict(key=k, rows=[dict(id=r['player_id'], name=r['name'], tid=r['team_id'], text=text(r)) for r in rs]))
         tops.append(dict(name=name, lists=lists))
     return dict(standings=standings(w), date=last, games=games(w, 'WHERE g.date=? ORDER BY g.id', (last,)) if last else [],
-                news=news(w, "kind != '公示'", (), 25), tops=tops, series=series(w, w.year), phase=w.phase)
+                news=news(w, "kind != '公示'", (), 25), tops=tops, series=series(w, w.year), phase=w.phase,
+                watch=watched(w))
+
+
+def watched(w):
+    """注目に入れた選手と球団の、いまの様子と最近のニュース"""
+    ids, tids = w.watch['player'], w.watch['team']
+    players = []
+    for pid in ids:
+        p = find(w, pid)
+        d = person(w, p)
+        pit = p.pos == 1
+        line, rates, cols = ('pit_line', stats.pit_rates, PIT) if pit else ('bat_line', stats.bat_rates, BAT)
+        if p.status == 'active':
+            d['s'] = rates(dict(zip(cols, p.pit if pit else p.bat)))
+        r = w.con.execute(f"""SELECT l.*, g.date, g.home, g.away, g.hs, g.aws FROM {line} l JOIN game g ON g.id=l.game_id
+            WHERE l.player_id=? AND g.year=? ORDER BY g.date DESC, g.id DESC LIMIT 1""", (pid, w.year)).fetchone()
+        d['last'] = dict(r) if r else None
+        players.append(d)
+    rows = {r['id']: r | dict(rank=i) for lg in standings(w) for i, r in enumerate(lg['rows'], 1)} if tids else {}
+    teams = []
+    for t in tids:
+        last = games(w, "WHERE (g.home=? OR g.away=?) AND g.status='終了' AND g.year=? ORDER BY g.date DESC, g.id DESC LIMIT 1", (t, t, w.year))
+        teams.append(rows[t] | dict(last=last[0] if last else None))
+    where = f"""(player_id IN ({','.join('?' * len(ids))}) OR team_id IN ({','.join('?' * len(tids))}) AND kind != '公示')"""
+    return dict(players=players, teams=teams, news=news(w, where, (*ids, *tids), 12) if ids or tids else [])
+
+
+def set_watch(w, kind, key, on):
+    """注目に入れる、または外す"""
+    now = [x for x in w.watch[kind] if x != key]
+    w.watch = w.watch | {kind: now + [key] if on else now}
+    db.set_meta(w.con, watch=w.watch)
+    w.con.commit()
 
 
 def month_now(w):
@@ -261,6 +298,15 @@ def player(w, pid):
     d['fa_years'] = market.FA_YEARS.get(p.origin)
     d['fa_next'] = p.fa_year + market.FA_AGAIN if p.fa_year else None
     return d
+
+
+def player_splits(w, pid, year):
+    """条件別の成績。年を省くと、いちばん新しい年"""
+    p = find(w, pid)
+    table = 'season_pit' if p.pos == 1 else 'season_bat'
+    ys = [r[0] for r in w.con.execute(f'SELECT DISTINCT year FROM {table} WHERE player_id=? AND lv=1 ORDER BY 1', (pid,))]
+    y = 'all' if year == 'all' else int(year) if year else ys[-1] if ys else None
+    return dict(id=pid, name=p.name, pos=p.pos, years=ys, year=y, **(splits.splits(w, p, y) if y else {}))
 
 
 def moves(w, where, args):
