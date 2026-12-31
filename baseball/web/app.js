@@ -30,6 +30,8 @@ const chip = (id) => { const t = teamOf(id); return `<span class="chip" style="-
 const teamLink = (id) => `<a href="#/team/${id}">${chip(id)}${esc(teamOf(id).name)}</a>`;
 const pl = (id, name) => `<a href="#/player/${id}">${esc(name)}</a>`;
 const r3 = (v) => (v == null ? '-' : v.toFixed(3).replace(/^0/, ''));
+const f0 = (v) => (v == null ? '-' : String(Math.round(v)));
+const f1 = (v) => (v == null ? '-' : v.toFixed(1));
 const f2 = (v) => (v == null ? '-' : v.toFixed(2));
 const ip = (o) => `${Math.floor(o / 3)}${o % 3 ? `.${o % 3}` : ''}`;
 const md = (d) => `${+d.slice(5, 7)}/${+d.slice(8)}`;
@@ -81,9 +83,12 @@ const rate = (name, key, fmt, s = -1) => [name, (r) => r[key], { h: (r) => fmt(r
 const BAT = [num('試合', 'g'), num('打席', 'pa'), num('打数', 'ab'), num('得点', 'r'), num('安打', 'h'), num('二塁打', 'd'), num('三塁打', 't'),
   num('本塁打', 'hr'), num('打点', 'rbi'), num('盗塁', 'sb'), num('盗塁死', 'cs'), num('犠打', 'sh'), num('犠飛', 'sf'), num('四球', 'bb'), num('死球', 'hbp'),
   num('三振', 'so'), num('併殺', 'gdp'), num('失策', 'e'), rate('打率', 'avg', r3), rate('出塁率', 'obp', r3), rate('長打率', 'slg', r3), rate('OPS', 'ops', r3)];
+const BAT1 = [...BAT, rate('OPS+', 'opsp', f0), rate('WAR', 'war', f1)];      // 一軍だけの指標を足したもの
 const PIT = [num('登板', 'g'), num('先発', 'gs'), num('完投', 'cg'), num('完封', 'sho'), num('勝', 'w'), num('敗', 'l'), num('S', 'sv'), num('H', 'hld'),
   rate('投球回', 'outs', ip), num('打者', 'bf'), num('被安打', 'h'), num('被本', 'hr'), num('四球', 'bb'), num('死球', 'hbp'), num('奪三振', 'so'), num('失点', 'r'), num('自責', 'er'),
   rate('防御率', 'era', f2, 1), rate('WHIP', 'whip', f2, 1), rate('奪三振率', 'k9', f2), rate('与四球率', 'bb9', f2, 1)];
+const PIT1 = [...PIT, rate('FIP', 'fip', f2, 1), rate('ERA+', 'erap', f0), rate('WAR', 'war', f1)];
+const sabrNote = (pit) => `<details class="small muted"><summary>${pit ? 'FIP・ERA+・WAR' : 'OPS+・WAR'} の見方</summary><p>${pit ? 'ERA+ は防御率を、その年のリーグの平均と球場の差をならして表したもので、100が平均、大きいほど良い投手です。FIP は奪三振・四死球・被本塁打だけから見積もった防御率で、守備や運に左右されにくい数字です。' : 'OPS+ は OPS を、その年のリーグの平均と球場の差をならして表したもので、100が平均、大きいほど良い打者です。'}WAR は控えの選手と比べて増やした勝ち数の見積もりで、違う年代や、打者と投手の間でも比べられます。${pit ? '投手の WAR は FIP をもとにしています。' : '打球ごとの守備の記録はないため、守備は守った位置と失策だけで見積もっています。'}</p></details>`;
 const pick = (cols, names) => names.split(' ').map((n) => cols.find((c) => c[0] === n));
 
 function gameCard(g, withDate) {
@@ -213,14 +218,14 @@ async function pageLeaders(kind, lv, year) {
   const cols = [['', () => null, { h: (r, n) => n + 1 }], ['選手', (r) => r.name, { l: 1, s: 1, h: (r) => chip(r.team_id) + pl(r.player_id, r.name) }],
     ['', (r) => (pit ? r.throws : r.pos), { l: 1, s: 1, h: (r) => (pit ? HAND[r.throws] + '投' : PS[r.pos]) }],
     ...(sum ? [['年', (r) => r.y0, { h: (r) => `${r.y0}〜${r.status === 'active' ? '' : r.y1}` }]] : []),
-    ...(pit ? (farm ? pick(PIT, '登板 先発 勝 敗 投球回 被安打 被本 四球 奪三振 失点 自責 防御率 WHIP') : [...PIT, ...(sum ? [] : [num('HP', 'hp')]), rate('勝率', 'wpct', r3)])
-      : farm ? pick(BAT, '試合 打席 打数 得点 安打 二塁打 本塁打 打点 盗塁 四球 三振 打率 出塁率 長打率 OPS') : BAT)];
+    ...(pit ? (farm ? pick(PIT, '登板 先発 勝 敗 投球回 被安打 被本 四球 奪三振 失点 自責 防御率 WHIP') : [...PIT1, ...(sum ? [] : [num('HP', 'hp')]), rate('勝率', 'wpct', r3)])
+      : farm ? pick(BAT, '試合 打席 打数 得点 安打 二塁打 本塁打 打点 盗塁 四球 三振 打率 出塁率 長打率 OPS') : BAT1)];
   const y = year ? '/' + year : '', to = (k, l) => `#/leaders/${k}/${l}${l === 2 && year === 'all' ? '' : y}`, L = farm ? 2 : 1;
   const by = sum ? (pit ? '勝' : '安打') : pit ? '防御率' : '打率';
   return `<h1>${sum ? '通算' : d.year + '年'} 個人成績</h1><div class="tabs">${yearPick(d.years, d.year, `leaders/${kind}/${L}/`, !farm)}${tabLink(to('bat', L), '打撃', !pit)}${tabLink(to('pit', L), '投手', pit)}　${tabLink(to(kind, 1), '一軍', !farm)}${tabLink(to(kind, 2), '二軍', farm)}
     ${sum ? '' : `　<select id="lg" aria-label="リーグ">${[...Object.entries(st.leagues), ['A', '両リーグ']].map(([k, v]) => `<option value="${k}"${k === lg ? ' selected' : ''}>${v}</option>`).join('')}</select>`}
     ${farm || sum ? '' : `<label><input type="checkbox" id="all"${all ? ' checked' : ''}> 規定${pit ? '投球回' : '打席'}に届かない選手も含める</label>`}</div>
-    <p class="small muted">見出しを押すと並べ替えます。上位100人まで</p>${table(cols, rows, { sort: 1, limit: 100, by: cols.findIndex((c) => c[0] === by) })}`;
+    <p class="small muted">見出しを押すと並べ替えます。上位100人まで</p>${farm ? '' : sabrNote(pit)}${table(cols, rows, { sort: 1, limit: 100, by: cols.findIndex((c) => c[0] === by) })}`;
 }
 async function pageTitles(year) {
   const d = await api('titles', year ? { year } : {});
@@ -245,10 +250,10 @@ async function pageHistory() {
 }
 async function pageRecords(kind) {
   const d = await api('records');
-  const F = { avg: r3, ops: r3, era: f2 }, pit = kind === 'pit';
-  const list = d.rows.filter((r) => ['勝利', '奪三振', 'セーブ', 'ホールド', '防御率', '登板'].includes(r.name) === pit);
+  const F = { avg: r3, ops: r3, era: f2, fip: f2, opsp: f0, erap: f0, war: f1 }, pit = kind === 'pit';
+  const list = d.rows.filter((r) => (r.kind === 'pit') === pit);
   const no = ['', () => null, { h: (r, n) => n + 1 }], who = ['選手', (r) => r.name, { l: 1, h: (r) => chip(r.tid) + pl(r.id, r.name) }];
-  return `<h1>歴代記録</h1><div class="tabs">${tabLink('#/records', '打撃', !pit)}${tabLink('#/records/pit', '投手', pit)}</div><p class="small muted">黄色は現役。通算の打率・OPSは3000打席、防御率は1000投球回以上の選手だけです。</p>${list.map((r) => {
+  return `<h1>歴代記録</h1><div class="tabs">${tabLink('#/records', '打撃', !pit)}${tabLink('#/records/pit', '投手', pit)}</div><p class="small muted">黄色は現役。通算の打率・OPS・OPS+は3000打席、防御率・ERA+・FIPは1000投球回以上の選手だけです。</p>${sabrNote(pit)}${list.map((r) => {
     const v = [r.name, (x) => x.v, { h: (x) => `<b>${(F[r.key] || String)(x.v)}</b>` }];
     return `<h2>${r.name}</h2><div class="cols"><div><h3>通算</h3>${table([no, who, v, ['年', (x) => x.y0, { h: (x) => `${x.y0}〜${x.active ? '' : x.y1}` }]], r.career, { hl: (x) => x.active })}</div><div><h3>シーズン</h3>${table([no, who, v, num('年', 'year')], r.season)}</div></div>`;
   }).join('')}`;
@@ -316,23 +321,27 @@ const ABIL = { con: 'ミート', pow: '長打', eye: '選球眼', spd: '走力',
 const faNote = (p) => (p.fa_next && p.fa_next > st.year ? `(次の FA 権は${p.fa_next}年)` : p.served[0] >= p.fa_years ? '(FA 権あり)' : `(FA 権は${p.fa_years}年)`);
 const moveCols = [['年', (r) => r.year, { l: 1, h: (r) => `<a href="#/moves/${r.year}">${r.year}</a>` }], ['', (r) => r.kind, { l: 1 }],
   ['移籍', (r) => r.src, { l: 1, h: (r) => `${chip(r.src)}→ ${r.dst ? chip(r.dst) : '海外'}` }], ['', (r) => r.note, { l: 1 }]];
-// 選手の年ごとの成績。項目は [見出し, 列, 表し方(なければ棒)]
-const GRAPH = { bat: [['本塁打', 'hr'], ['安打', 'h'], ['打点', 'rbi'], ['盗塁', 'sb'], ['打率', 'avg', r3], ['OPS', 'ops', r3]],
-  pit: [['勝', 'w'], ['奪三振', 'so'], ['セーブ', 'sv'], ['ホールド', 'hld'], ['防御率', 'era', f2], ['投球回', 'outs']] };
+// 選手の年ごとの成績。項目は [見出し, 列, 表し方(なければ整数の棒), 出番が少ない年も出すか]
+const GRAPH = { bat: [['本塁打', 'hr'], ['安打', 'h'], ['打点', 'rbi'], ['盗塁', 'sb'], ['打率', 'avg', r3], ['OPS', 'ops', r3], ['OPS+', 'opsp', f0], ['WAR', 'war', f1, 1]],
+  pit: [['勝', 'w'], ['奪三振', 'so'], ['セーブ', 'sv'], ['ホールド', 'hld'], ['防御率', 'era', f2], ['投球回', 'outs'], ['FIP', 'fip', f2], ['ERA+', 'erap', f0], ['WAR', 'war', f1, 1]] };
 function careerChart(p) {
   const kind = p.pos === 1 ? 'pit' : 'bat', by = new Map();
   p.years.filter((y) => y.lv === 1).forEach((y) => by.set(y.year, [...(by.get(y.year) || []), y]));
   if (by.size < 2) return '';
   const main0 = p.role === 'RP' ? (p.total[0].sv >= p.total[0].hld ? 'sv' : 'hld') : kind === 'pit' ? 'w' : 'hr';
   const key = GRAPH[kind].find((g) => g[1] === sessionStorage[`graph-${kind}`])?.[1] || main0;
-  const [name, , fmt] = GRAPH[kind].find((g) => g[1] === key);
+  const [name, , fmt, any] = GRAPH[kind].find((g) => g[1] === key);
   const all = [...by.keys()], x = Array.from({ length: Math.max(...all) - Math.min(...all) + 1 }, (_, i) => Math.min(...all) + i);
   const sum = (ys, k) => ys.reduce((s, y) => s + y[k], 0);
   const value = (year) => {     // 途中で移籍した年は、球団ごとの成績を合わせる
     const ys = by.get(year);
     if (!ys) return null;
     if (!fmt) return sum(ys, key);
+    if (key === 'war') return ys.some((y) => y.war != null) ? sum(ys, 'war') : null;
     if (kind === 'pit' ? sum(ys, 'outs') < 90 : sum(ys, 'pa') < 100) return null;
+    if (key === 'fip') return ys.reduce((s, y) => s + y.fip * y.outs, 0) / sum(ys, 'outs');
+    if (key === 'erap') return sum(ys, 'er') ? (100 * sum(ys, 'xer')) / sum(ys, 'er') : null;
+    if (key === 'opsp') return ys.reduce((s, y) => s + y.opsp * y.pa, 0) / sum(ys, 'pa');
     if (key === 'era') return (sum(ys, 'er') * 27) / sum(ys, 'outs');
     const avg = sum(ys, 'h') / sum(ys, 'ab');
     if (key === 'avg') return avg;
@@ -341,7 +350,7 @@ function careerChart(p) {
   };
   const v = x.map(value);
   const tabs = `<div class="tabs">${GRAPH[kind].map(([n, k]) => `<button data-graph="${kind} ${k}" aria-pressed="${k === key}">${n}</button>`).join('')}</div>`;
-  return tabs + (v.some((a) => a != null) ? chart({ title: `年ごとの${name}${fmt ? `(${kind === 'pit' ? '30回' : '100打席'}以上の年)` : ''}`, x, fmt: fmt || (key === 'outs' ? ip : String), bar: !fmt, step: key === 'outs' ? Math.max(...v) > 360 ? 150 : 90 : !fmt && Math.max(...v) < 5 ? 1 : 0, height: 190, series: [{ name: '', slot: 1, v }] }) : '<p class="muted">十分な出番のある年がありません</p>');
+  return tabs + (v.some((a) => a != null) ? chart({ title: `年ごとの${name}${fmt && !any ? `(${kind === 'pit' ? '30回' : '100打席'}以上の年)` : ''}`, x, fmt: fmt || (key === 'outs' ? ip : String), bar: !fmt, base: { opsp: 100, erap: 100, war: 0 }[key], step: key === 'outs' ? Math.max(...v) > 360 ? 150 : 90 : !fmt && Math.max(...v) < 5 ? 1 : 0, height: 190, series: [{ name: '', slot: 1, v }] }) : '<p class="muted">十分な出番のある年がありません</p>');
 }
 async function pagePlayer(id) {
   const p = await api('player', { id });
@@ -352,7 +361,7 @@ async function pagePlayer(id) {
     ...(pit ? [['球種', '直球、' + esc(p.pitches)]] : []), ...(p.status === 'active' ? [['推定年俸', yen(p.salary)]] : []),
     ['一軍登録', `${p.served[0]}年${p.served[1]}日${p.status === 'active' && p.fa_years ? faNote(p) : ''}`],
     ...(p.hall.some((h) => h.elected) ? [['殿堂', `<a href="#/hall">${p.hall.find((h) => h.elected).year}年に殿堂入り</a>`]] : [])];
-  const cols = pit ? PIT : BAT;
+  const cols = pit ? PIT1 : BAT1;
   const farmCols = pit ? pick(PIT, '登板 先発 勝 敗 投球回 被安打 被本 四球 奪三振 失点 自責 防御率 WHIP') : pick(BAT, '試合 打席 打数 得点 安打 二塁打 本塁打 打点 盗塁 四球 三振 打率 出塁率 長打率 OPS');
   const lead = [['年', (r) => r.year ?? '通算', { l: 1 }], ['球団', (r) => r.team_id, { l: 1, h: (r) => (r.team_id ? chip(r.team_id) : '') }]];
   const years = (lv) => { const ys = p.years.filter((y) => y.lv === lv); return ys.length > 1 ? [...ys, p.total[lv - 1]] : ys; };
@@ -363,7 +372,7 @@ async function pagePlayer(id) {
       : [['打順', (r) => r.ord, { l: 1, h: (r) => (r.sub ? '途中' : `${r.ord}番`) + ` ${esc(r.pos)}` }], ...pick(BAT, '打席 打数 得点 安打 二塁打 三塁打 本塁打 打点 盗塁 四球 三振 失策')])];
   return `<h1><span class="muted">${p.number}</span> ${esc(p.name)}</h1><dl class="kv">${kv.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl>
     <h2>能力</h2><div class="abil">${Object.entries(p.abil).map(([k, v]) => `<div>${ABIL[k]}<b>${Math.round(v)}</b><div class="m"><i style="width:${v}%"></i></div></div>`).join('')}</div>
-    <h2>一軍成績</h2>${careerChart(p)}${table([...lead, ...cols], years(1), sumRow)}<h2>二軍成績</h2>${table([...lead, ...farmCols], years(2), sumRow)}
+    <h2>一軍成績</h2>${careerChart(p)}${sabrNote(pit)}${table([...lead, ...cols], years(1), sumRow)}<h2>二軍成績</h2>${table([...lead, ...farmCols], years(2), sumRow)}
     ${p.awards.length ? `<h2>タイトル・表彰</h2>${table([['年', (r) => r.year, { l: 1 }], ['賞', (r) => r.kind, { l: 1 }], ['成績', (r) => r.note, { l: 1 }]], p.awards)}` : ''}
     ${p.moves.length ? `<h2>移籍</h2>${table(moveCols, p.moves)}` : ''}
     ${p.hall.length ? `<h2>殿堂の投票</h2>${table([['年', (r) => r.year, { l: 1, h: (r) => `<a href="#/hall/${r.year}">${r.year}</a>` }], ['得票率', (r) => r.pct.toFixed(1) + '%'], ['', (r) => (r.elected ? '殿堂入り' : ''), { l: 1 }]], p.hall, { hl: (r) => r.elected })}` : ''}

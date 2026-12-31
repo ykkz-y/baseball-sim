@@ -2,7 +2,7 @@
 import datetime
 import json
 
-from . import data, market, offseason, postseason, roster, schedule, stats
+from . import data, market, offseason, postseason, roster, sabr, schedule, stats
 from .db import BAT, PIT
 from .model import BAT_ABIL, PIT_ABIL, Player
 
@@ -245,6 +245,8 @@ def player(w, pid):
     table, line, rates = ('season_pit', 'pit_line', stats.pit_rates) if pit else ('season_bat', 'bat_line', stats.bat_rates)
     d['years'] = [rates(r) for r in w.con.execute(f'SELECT * FROM {table} WHERE player_id=? ORDER BY lv, year', (pid,))]
     d['total'] = [rates(dict(lv=lv) | {k: sum(y[k] for y in d['years'] if y['lv'] == lv) for k in (PIT if pit else BAT)}) for lv in (1, 2)]
+    kind = 'pit' if pit else 'bat'
+    d['total'][0] |= sabr.total(kind, sabr.add(w, kind, [y for y in d['years'] if y['lv'] == 1]))
     d['log'] = [dict(r) for r in w.con.execute(f"""SELECT l.*, g.date, g.home, g.away, g.hs, g.aws, g.kind FROM {line} l JOIN game g ON g.id=l.game_id
         WHERE l.player_id=? AND g.year=(SELECT MAX(x.year) FROM {line} y JOIN game x ON x.id=y.game_id WHERE y.player_id=?)
         ORDER BY g.date DESC, g.id DESC""", (pid, pid))]
@@ -304,9 +306,10 @@ def years(w):
 
 def leaders(w, kind, lv, year):
     if year == 'all':
-        return dict(rows=stats.career(w, kind), years=years(w), year='all')
+        return dict(rows=stats.with_sabr(w, kind)[1], years=years(w), year='all')
     y = int(year or w.year)
-    return dict(rows=(stats.pitching if kind == 'pit' else stats.batting)(w, y, lv), years=years(w), year=y)
+    rows = (stats.pitching if kind == 'pit' else stats.batting)(w, y, lv)
+    return dict(rows=sabr.add(w, kind, rows) if lv == 1 else rows, years=years(w), year=y)
 
 
 def titles(w, year):

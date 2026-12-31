@@ -1,5 +1,5 @@
 """成績の集計: 率の計算、個人成績の一覧、タイトル"""
-from . import schedule
+from . import sabr, schedule
 from .db import BAT, PIT
 
 BAT_SQL = """SELECT s.*, p.name, p.pos, p.bats, t.short team, t.color, t.league,
@@ -35,7 +35,7 @@ def pit_rates(r):
 
 def relief_wins(w, year):
     """救援での勝利数(ホールドポイントに使う)。(選手, 球団) ごと"""
-    return {(p, t): n for p, t, n in w.con.execute("""SELECT l.player_id, l.team_id, COUNT(*) FROM pit_line l JOIN game g ON g.id=l.game_id
+    return {(p, t): n for p, t, n in w.con.execute("""SELECT l.player_id, l.team_id, COUNT(*) FROM game g CROSS JOIN pit_line l ON l.game_id=g.id
         WHERE g.year=? AND g.kind='R' AND l.w=1 AND l.gs=0 GROUP BY 1, 2""", (year,))}
 
 
@@ -63,6 +63,15 @@ def career(w, kind):
         MIN(s.year) y0, MAX(s.year) y1 FROM {table} s JOIN player p ON p.id=s.player_id WHERE s.lv=1 GROUP BY s.player_id""")]
 
 
+def with_sabr(w, kind):
+    """全選手の年ごとの成績と通算に、指標を書き足して返す"""
+    rows = sabr.add(w, kind, [r for y in range(w.start_year, w.year + 1) for r in (pitching if kind == 'pit' else batting)(w, y)])
+    mine = {}
+    for r in rows:
+        mine.setdefault(r['player_id'], []).append(r)
+    return rows, [r | sabr.total(kind, mine[r['player_id']]) for r in career(w, kind)]
+
+
 def career_of(w, p):
     """1人の一軍の通算"""
     table, cols = ('season_pit', PIT) if p.pos == 1 else ('season_bat', BAT)
@@ -72,24 +81,25 @@ def career_of(w, p):
 
 # 記録の画面に載せるもの: (見出し, 列, 並べる向き)。率の記録は十分な出番のある選手だけ
 RECORDS = {
-    'bat': [('安打', 'h', -1), ('本塁打', 'hr', -1), ('打点', 'rbi', -1), ('盗塁', 'sb', -1), ('打率', 'avg', -1), ('OPS', 'ops', -1)],
-    'pit': [('勝利', 'w', -1), ('奪三振', 'so', -1), ('セーブ', 'sv', -1), ('ホールド', 'hld', -1), ('防御率', 'era', 1), ('登板', 'g', -1)]}
-RATE_KEYS = {'avg', 'ops', 'era'}
+    'bat': [('安打', 'h', -1), ('本塁打', 'hr', -1), ('打点', 'rbi', -1), ('盗塁', 'sb', -1), ('打率', 'avg', -1), ('OPS', 'ops', -1),
+            ('OPS+', 'opsp', -1), ('WAR', 'war', -1)],
+    'pit': [('勝利', 'w', -1), ('奪三振', 'so', -1), ('セーブ', 'sv', -1), ('ホールド', 'hld', -1), ('防御率', 'era', 1), ('登板', 'g', -1),
+            ('ERA+', 'erap', -1), ('FIP', 'fip', 1), ('WAR', 'war', -1)]}
+RATE_KEYS = {'avg', 'ops', 'opsp', 'era', 'erap', 'fip'}
 CAREER_MIN = {'bat': ('pa', 3000), 'pit': ('outs', 3000)}   # 通算の率の記録に要る打席と、投球回(1000回)
 
 
 def records(w, limit=20):
     out = []
     for kind, items in RECORDS.items():
-        total = career(w, kind)
-        years = [r for y in range(w.start_year, w.year + 1) for r in (pitching if kind == 'pit' else batting)(w, y)]
+        years, total = with_sabr(w, kind)
         col, need = CAREER_MIN[kind]
         for name, key, sign in items:
             rate = key in RATE_KEYS
             a = [r for r in total if r[key] and (not rate or r[col] >= need)]
             # 途中のシーズンの率は比べられないので、終わった年だけを見る
             b = [r for r in years if r[key] and (not rate or r['q'] and (r['year'] < w.year or w.phase != 'season'))]
-            out.append(dict(name=name, key=key, career=[
+            out.append(dict(kind=kind, name=name, key=key, career=[
                 dict(id=r['player_id'], name=r['name'], tid=r['team_id'], v=r[key], active=r['status'] == 'active', y0=r['y0'], y1=r['y1'])
                 for r in sorted(a, key=lambda r: sign * r[key])[:limit]], season=[
                 dict(id=r['player_id'], name=r['name'], tid=r['team_id'], v=r[key], year=r['year'])

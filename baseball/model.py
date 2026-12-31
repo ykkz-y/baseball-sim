@@ -120,6 +120,7 @@ class World:
         self.last_id = 0
         self.clinched = {}                       # リーグ → 優勝球団の id
         self.teams, self.players = {}, {}
+        self.sabr = {}          # 終わった年のリーグの平均(sabr.context が使う)
 
     def event(self, kind, text, team_id=None, player_id=None, game_id=None):
         self.con.execute('INSERT INTO event(date, kind, text, team_id, player_id, game_id) VALUES(?,?,?,?,?,?)',

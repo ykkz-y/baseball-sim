@@ -15,7 +15,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.stdout.reconfigure(encoding='utf-8')
 
-from baseball import season, stats, world  # noqa: E402
+from baseball import sabr, season, stats, world  # noqa: E402
 from baseball.db import BAT, PIT  # noqa: E402
 from baseball.model import World  # noqa: E402
 
@@ -50,6 +50,9 @@ def check_season(w, year):
         assert a == b, line
     assert not q('SELECT 1 FROM season_bat WHERE year=? AND lv=1 AND (pa != ab+bb+hbp+sh+sf OR h > ab)', (year,)).fetchall(), '打席の内訳'
     assert not q('SELECT 1 FROM season_pit WHERE year=? AND er > r', (year,)).fetchall(), '自責点が失点より多い'
+    # WAR の合計は、控えだけの球団との差の決まった数になる(球場の補正の分だけわずかにずれる)
+    war = sum(r['war'] or 0 for kind, rows in (('bat', stats.batting(w, year)), ('pit', stats.pitching(w, year))) for r in sabr.add(w, kind, rows))
+    assert abs(war - sabr.REPLACE * 143 * 12) < .5, f'WAR の合計 {war}'
     # ポストシーズンまで終わっていれば、5つのシリーズすべてに勝者がいる
     ss = q('SELECT * FROM series WHERE year=?', (year,)).fetchall()
     if w.year > year or w.phase == 'off':
