@@ -7,6 +7,7 @@ import functools
 import hashlib
 import http.server
 import os
+import re
 import shutil
 import sys
 import zipfile
@@ -38,9 +39,10 @@ def build(out):
     page = os.path.join(out, 'index.html')
     with open(page, encoding='utf-8') as fp:
         s = fp.read()
-    old = '<script src="app.js"></script>'
-    assert old in s and 'href="style.css"' in s
-    s = s.replace(old, f'<script src="browser.js{v}"></script>\n<script src="app.js{v}"></script>').replace('style.css', 'style.css' + v)
+    first = '<script src="chart.js">'
+    assert first in s
+    s = s.replace(first, '<script src="browser.js"></script>\n' + first)
+    s = re.sub(r'((?:src|href)="[\w.]+\.(?:js|css))"', rf'\1{v}"', s)
     with open(page, 'w', encoding='utf-8', newline='\n') as fp:
         fp.write(s)
 

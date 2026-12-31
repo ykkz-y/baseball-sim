@@ -138,7 +138,7 @@ class App:
             if ep == 'standings':
                 y = int(q.get('year') or w.year)
                 now = y == w.year
-                return dict(year=y, years=api.years(w), live=now, leagues=api.standings(w) if now else api.past_standings(w, y),
+                return dict(year=y, years=api.years(w), live=now, race=api.race(w, y), leagues=api.standings(w) if now else api.past_standings(w, y),
                             series=api.series(w, y))
             if ep == 'titles':
                 return api.titles(w, q.get('year'))

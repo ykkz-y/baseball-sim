@@ -81,6 +81,30 @@ def standings(w):
     return out
 
 
+def race(w, year):
+    """公式戦の貯金(勝ち - 負け)の、日ごとの移り変わり"""
+    dates, now, line = [], {t: 0 for t in w.teams}, {t: [] for t in w.teams}
+    for d, h, a, hs, aws in w.con.execute("""SELECT date, home, away, hs, aws FROM game
+            WHERE year=? AND kind='R' AND status='終了' ORDER BY date""", (year,)):
+        if not dates or dates[-1] != d:
+            dates.append(d)
+            for t, v in line.items():
+                v.append(now[t])
+        win = (hs > aws) - (hs < aws)
+        now[h] += win
+        now[a] -= win
+        line[h][-1], line[a][-1] = now[h], now[a]
+    return dict(dates=dates, line=line)
+
+
+def eras(w):
+    """終わった年ごとの、球界全体の平均(1球団あたり)"""
+    return [dict(r) for r in w.con.execute('''SELECT b.year, 1.0*b.h/b.ab avg, 1.0*b.r/n.g r, 1.0*b.hr/n.t hr, 27.0*p.er/p.outs era FROM
+        (SELECT year, SUM(h) h, SUM(ab) ab, SUM(r) r, SUM(hr) hr FROM season_bat WHERE lv=1 GROUP BY 1) b
+        JOIN (SELECT year, SUM(er) er, SUM(outs) outs FROM season_pit WHERE lv=1 GROUP BY 1) p ON p.year=b.year
+        JOIN (SELECT year, SUM(w+l+t) g, COUNT(*) t FROM team_season GROUP BY 1) n ON n.year=b.year ORDER BY 1''')]
+
+
 GAME_SQL = """SELECT g.id, g.date, g.home, g.away, g.inter, g.status, g.hs, g.aws, g.orig_date, g.kind, g.year,
   pw.id wid, pw.name wname, pl.id lid, pl.name lname, ps.id sid, ps.name sname FROM game g
   LEFT JOIN player pw ON pw.id=g.win LEFT JOIN player pl ON pl.id=g.lose LEFT JOIN player ps ON ps.id=g.save """
@@ -320,7 +344,7 @@ def history(w):
                            (t.id, t.id)).fetchone()
         count.append(dict(id=t.id, first=n[0] or 0, a=n[3] or 0, w=n[1] or 0, l=n[2] or 0, pct=stats.div(n[1] or 0, (n[1] or 0) + (n[2] or 0)),
                           js=js[0], win=js[1] or 0))
-    return dict(rows=sorted(out.values(), key=lambda x: -x['year']), teams=count)
+    return dict(rows=sorted(out.values(), key=lambda x: -x['year']), teams=count, eras=eras(w))
 
 
 def past_standings(w, year):
