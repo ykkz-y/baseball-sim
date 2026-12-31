@@ -2,7 +2,7 @@
 import datetime
 import json
 
-from . import data, offseason, postseason, roster, schedule, stats
+from . import data, market, offseason, postseason, roster, schedule, stats
 from .db import BAT, PIT
 from .model import BAT_ABIL, PIT_ABIL, Player
 
@@ -35,7 +35,8 @@ def status(w):
         nxt = '次の試合 ' + day_label(datetime.date.fromisoformat(r))[5:]
     else:
         plan = {'awards': '年間表彰', 'departures': '引退・戦力外の発表', 'draft': 'ドラフト会議', 'foreigners': '外国人選手の契約',
-                'new_year': '新年度'}
+                'fa_declare': 'FA 宣言の締め切り', 'fa_sign': 'FA 選手の移籍先決定', 'contracts': '契約更改', 'trades': 'トレード市場',
+                'hall': '殿堂入りの発表', 'new_year': '新年度'}
         d, todo = min((d, x) for d, x in offseason.calendar(w).items() if d > w.date)
         nxt = f'次は{d.month}月{d.day}日の{plan[todo]}'
     return dict(date=w.date.isoformat(), label=day_label(w.date), next=nxt, year=w.year, start=w.start_year, phase=w.phase, until=what,
@@ -170,8 +171,8 @@ def game(w, gid):
 
 def person(w, p):
     d = {k: getattr(p, k) for k in ('id', 'name', 'number', 'pos', 'role', 'throws', 'bats', 'origin', 'home', 'entry_year', 'height', 'weight',
-                                    'birth', 'pitches', 'inj_until', 'inj_name', 'first', 'status', 'left_year')}
-    d['age'] = w.age(p) if p.status == 'active' else p.left_year - int(p.birth[:4])
+                                    'birth', 'pitches', 'inj_until', 'inj_name', 'first', 'status', 'left_year', 'salary')}
+    d['age'] = w.age(p) if p.status != 'retired' else p.left_year - int(p.birth[:4])
     d['tid'] = p.team_id
     d['value'] = round(roster.value(p), 1)
     d['abil'] = {k: getattr(p, k) for k in (PIT_ABIL if p.pos == 1 else BAT_ABIL)}
@@ -189,6 +190,7 @@ def team(w, tid):
         else:
             d['s'], d['f'] = stats.bat_rates(dict(zip(BAT, p.bat))), stats.bat_rates(dict(zip(BAT, p.fbat)))
         rows.append(d)
+    numbers = [dict(number=k, id=v, name=find(w, v).name) for k, v in sorted(t.retired.items())]
     past = [dict(r) for r in w.con.execute('SELECT * FROM team_season WHERE team_id=? ORDER BY year DESC', (tid,))]
     champ = {r[0] for r in w.con.execute("SELECT year FROM series WHERE kind='JS' AND winner=?", (tid,))}
     for x in past:
@@ -196,7 +198,9 @@ def team(w, tid):
     done = games(w, "WHERE (g.home=? OR g.away=?) AND g.status='終了' ORDER BY g.date DESC, g.id DESC LIMIT 10", (tid, tid))
     todo = games(w, "WHERE (g.home=? OR g.away=?) AND g.status='予定' ORDER BY g.date, g.id LIMIT 6", (tid, tid))
     return dict(id=tid, name=t.name, park=t.park, roof=t.roof, pf_hr=t.pf_hr, league=t.league, w=t.w, l=t.l, t=t.t,
-                rank=w.standings(t.league).index(t) + 1, players=rows, past=past, done=done, todo=todo,
+                rank=w.standings(t.league).index(t) + 1, players=rows, past=past, retired=numbers,
+                pay=sum(p.salary for p in t.players), pay_rank=1 + sum(sum(p.salary for p in o.players) > sum(p.salary for p in t.players)
+                                                                       for o in w.teams.values()), rich=t.rich, done=done, todo=todo,
                 news=news(w, 'team_id=?', (tid,), 30))
 
 
@@ -224,7 +228,41 @@ def player(w, pid):
     d['awards'] = [dict(r) for r in w.con.execute('SELECT * FROM award WHERE player_id=? ORDER BY year', (pid,))]
     r = w.con.execute('SELECT * FROM draft WHERE player_id=?', (pid,)).fetchone()
     d['draft'] = dict(r) if r else None
+    d['moves'] = moves(w, 'player_id=?', (pid,))
+    d['hall'] = [dict(r) for r in w.con.execute('SELECT year, pct, elected FROM hall WHERE player_id=? ORDER BY year', (pid,))]
+    days = market.served(w, p)
+    d['served'] = [days // market.YEAR_DAYS, days % market.YEAR_DAYS]
+    d['fa_years'] = market.FA_YEARS.get(p.origin)
+    d['fa_next'] = p.fa_year + market.FA_AGAIN if p.fa_year else None
     return d
+
+
+def moves(w, where, args):
+    return [dict(r) for r in w.con.execute(f'''SELECT m.*, p.name, p.pos, p.role FROM move m JOIN player p ON p.id=m.player_id
+        WHERE {where} ORDER BY m.rowid''', args)]
+
+
+def market_year(w, year):
+    """1年度分(シーズン中とその後のオフ)の移籍と、年俸の上位"""
+    ys = [r[0] for r in w.con.execute('SELECT DISTINCT year FROM move ORDER BY 1')]
+    y = int(year) if year else ys[-1] if ys else None
+    top = sorted((p for p in w.players.values() if p.status == 'active'), key=lambda p: -p.salary)[:20]
+    away = [p for p in w.players.values() if p.status == 'abroad']
+    return dict(year=y, years=ys, rows=moves(w, 'm.year=?', (y,)), top=[person(w, p) for p in top], abroad=[person(w, p) for p in away])
+
+
+def hall(w, year):
+    """殿堂入りした選手と、年ごとの投票の結果、永久欠番"""
+    ys = [r[0] for r in w.con.execute('SELECT DISTINCT year FROM hall ORDER BY 1')]
+    y = int(year) if year else ys[-1] if ys else None
+    sql = '''SELECT h.*, p.name, p.pos, p.role, p.team_id, p.left_year FROM hall h JOIN player p ON p.id=h.player_id WHERE '''
+
+    def rows(where, args=()):
+        return [dict(r) | dict(text=stats.career_text(r['pos'], stats.career_of(w, find(w, r['player_id']))))
+                for r in w.con.execute(sql + where, args).fetchall()]
+    numbers = [dict(tid=t.id, number=k, id=v, name=find(w, v).name) for t in w.teams.values() for k, v in sorted(t.retired.items())]
+    return dict(year=y, years=ys, members=rows('h.elected=1 ORDER BY h.year DESC, h.pct DESC'),
+                ballot=rows('h.year=? ORDER BY h.pct DESC', (y,)), numbers=numbers)
 
 
 def search(w, text):
@@ -306,5 +344,5 @@ def draft(w, year):
         p = find(w, r['player_id'])
         t = p.total('pit' if p.pos == 1 else 'bat') if p.status == 'active' else stats.career_of(w, p)
         rows.append(dict(r) | dict(name=p.name, pos=p.pos, role=p.role, origin=p.origin, status=p.status, first=p.first, value=roster.value(p),
-                                   g=t['g'], text=offseason.career_text(p.pos, t)))
+                                   g=t['g'], text=stats.career_text(p.pos, t)))
     return dict(year=y, years=ys, rows=rows)

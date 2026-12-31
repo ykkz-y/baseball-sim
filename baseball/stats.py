@@ -34,9 +34,9 @@ def pit_rates(r):
 
 
 def relief_wins(w, year):
-    """救援での勝利数(ホールドポイントに使う)"""
-    return dict(w.con.execute("""SELECT l.player_id, COUNT(*) FROM pit_line l JOIN game g ON g.id=l.game_id
-        WHERE g.year=? AND g.kind='R' AND l.w=1 AND l.gs=0 GROUP BY 1""", (year,)).fetchall())
+    """救援での勝利数(ホールドポイントに使う)。(選手, 球団) ごと"""
+    return {(p, t): n for p, t, n in w.con.execute("""SELECT l.player_id, l.team_id, COUNT(*) FROM pit_line l JOIN game g ON g.id=l.game_id
+        WHERE g.year=? AND g.kind='R' AND l.w=1 AND l.gs=0 GROUP BY 1, 2""", (year,))}
 
 
 def batting(w, year, lv=1, league=None):
@@ -48,7 +48,8 @@ def batting(w, year, lv=1, league=None):
 
 def pitching(w, year, lv=1, league=None):
     rw = relief_wins(w, year) if lv == 1 else {}
-    rows = [pit_rates(dict(r) | dict(rw=rw.get(r['player_id'], 0))) for r in w.con.execute(PIT_SQL + ' WHERE s.year=? AND s.lv=?', (year, lv))]
+    rows = [pit_rates(dict(r) | dict(rw=rw.get((r['player_id'], r['team_id']), 0)))
+            for r in w.con.execute(PIT_SQL + ' WHERE s.year=? AND s.lv=?', (year, lv))]
     for r in rows:
         r['q'] = r['outs'] >= r['tg'] * 3
     return [r for r in rows if league in (None, r['league'])]
@@ -94,6 +95,13 @@ def records(w, limit=20):
                 dict(id=r['player_id'], name=r['name'], tid=r['team_id'], v=r[key], year=r['year'])
                 for r in sorted(b, key=lambda r: sign * r[key])[:limit]]))
     return out
+
+
+def career_text(pos, c):
+    """通算成績を1行で"""
+    if pos == 1:
+        return f'通算{c["g"]}登板 {c["w"]}勝{c["l"]}敗{c["sv"]}S {c["so"]}奪三振' if c['g'] else '一軍登板なし'
+    return f'通算{c["g"]}試合 {c["h"]}安打 {c["hr"]}本塁打 {c["rbi"]}打点' if c['g'] else '一軍出場なし'
 
 
 def rate3(v):

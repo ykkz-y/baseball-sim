@@ -1,11 +1,13 @@
 """シーズンの後の球界: 引退と戦力外、ドラフト、外国人の入れ替え、年度替わり(成長と衰え)"""
 import datetime
 
-from . import data, roster, schedule, world
+from . import data, hall, market, roster, schedule, stats, world
 from .model import BAT_ABIL, PIT_ABIL
 
-LIMIT = 70              # 支配下登録の上限
+LIMIT = market.LIMIT
 DRAFT_TARGET = 69       # ドラフトの後の人数の目安
+FOREIGN_MAX = 5         # 途中の補強も含めた外国人の上限
+MID_HIRE = .06          # 補強が要る球団が、1週間のうちに外国人を獲る割合
 MIN_OPEN = 7            # ドラフトのために空ける枠(外国人を除く)
 SAFE_YEARS = 3          # 入団からこの年数までは戦力外にしない(高校出は1年長い)
 
@@ -27,11 +29,6 @@ LEVEL_TARGET = {'bat': 49.3, 'pit': 48.8}
 LEVEL_PULL = 1.2
 
 
-def grade(p):
-    """将来性も含めた評価"""
-    return roster.value(p) + p.gap * .55
-
-
 # ---------------------------------------------------------------- 引退・戦力外
 
 def leave(w, p, kind, text):
@@ -44,36 +41,40 @@ def leave(w, p, kind, text):
 
 def career(p):
     """引退のニュースに添える通算成績"""
-    return career_text(p.pos, p.total('pit' if p.pos == 1 else 'bat'))
-
-
-def career_text(pos, c):
-    if pos == 1:
-        return f'通算{c["g"]}登板 {c["w"]}勝{c["l"]}敗{c["sv"]}S {c["so"]}奪三振' if c['g'] else '一軍登板なし'
-    return f'通算{c["g"]}試合 {c["h"]}安打 {c["hr"]}本塁打 {c["rbi"]}打点' if c['g'] else '一軍出場なし'
+    return stats.career_text(p.pos, p.total('pit' if p.pos == 1 else 'bat'))
 
 
 def departures(w):
-    """引退、戦力外、外国人の退団"""
-    rng = w.rng
+    """引退、戦力外、外国人の退団。離れた選手のうち力のある者は、必要とする球団が拾う"""
+    rng, pool = w.rng, []
     for t in w.teams.values():
         first = sorted((roster.value(p) for p in t.players), reverse=True)[27]      # 一軍に残れる力の目安
         for p in list(t.players):
             age, v = w.age(p), roster.value(p)
             if p.origin == '外国人':
                 if age >= 38 or rng.random() < (.12 if v > first + 4 else .5 if v > first else .9):
-                    leave(w, p, '退団', f'{p.name}({t.name})が退団。{career(p)}')
+                    pool.append((p, t))
             elif age >= 33:
                 chance = .04 * (age - 33) + (.20 if v < first - 3 else 0) + (.25 if v < first - 8 else 0) + (.25 if age >= 40 else 0)
                 if rng.random() < chance:
                     leave(w, p, '引退', f'{p.name}({t.name}、{age}歳)が現役を引退。{career(p)}')
+                    hall.retire_number(w, p)
         native = [p for p in t.players if p.origin != '外国人']
         safe = [p for p in native if w.year - p.entry_year < SAFE_YEARS + (p.origin == '高校')]
         cut = sorted((p for p in native if p not in safe),
-                     key=lambda p: grade(p) - max(0, w.age(p) - 27) * .8 + rng.gauss(0, 1.5))
+                     key=lambda p: market.grade(p) - max(0, w.age(p) - 27) * .8 + rng.gauss(0, 1.5))
         room = LIMIT - world.FOREIGN_P - world.FOREIGN_B
-        for p in cut[:max(0, len(native) - (room - MIN_OPEN))]:
-            leave(w, p, '戦力外', f'{p.name}({t.name}、{w.age(p)}歳)が戦力外となり、球界を去る。{career(p)}')
+        pool += [(p, t) for p in cut[:max(0, len(native) - (room - MIN_OPEN))]]
+    for p, t in pool:
+        t.players.remove(p)
+    moved = market.pick_up(w, pool)
+    for p, t in pool:
+        if p not in moved:
+            t.players.append(p)     # leave が球団から外す
+            if p.origin == '外国人':
+                leave(w, p, '退団', f'{p.name}({t.name})が退団。{career(p)}')
+            else:
+                leave(w, p, '戦力外', f'{p.name}({t.name}、{w.age(p)}歳)が戦力外となり、球界を去る。{career(p)}')
 
 
 # ---------------------------------------------------------------- ドラフト
@@ -123,7 +124,7 @@ def draft(w):
         if (t, p) not in noise:
             noise[t, p] = rng.gauss(0, 2.2)
         lack = want[p.role or p.pos] - count[t].get(p.role or p.pos, 0)
-        return grade(p) + noise[t, p] + (min(8, lack * 2.5) if lack > 0 else lack * 2.5 - 2)
+        return market.grade(p) + noise[t, p] + (min(8, lack * 2.5) if lack > 0 else lack * 2.5 - 2)
 
     n = 0
 
@@ -133,7 +134,8 @@ def draft(w):
         pool.remove(p)
         p.id, p.team_id = w.new_id(), t.id
         p.dirty = True
-        world.give_numbers(rng, [p], t.players)
+        world.give_numbers(rng, [p], t.players, t.retired)
+        p.salary = {1: 1500, 2: 1100, 3: 900}.get(rnd, 700)
         w.players[p.id] = p
         t.players.append(p)
         count[t][p.role or p.pos] = count[t].get(p.role or p.pos, 0) + 1
@@ -152,11 +154,12 @@ def draft(w):
             waiting.remove(t)
             take(t, p, 1, len(ts))
     # 2位以降は順番に。偶数順位は下位から、奇数順位は上位から
-    target = {t: DRAFT_TARGET - world.FOREIGN_P - world.FOREIGN_B + rng.choice([-1, 0, 0, 1]) for t in order}
+    target = {t: DRAFT_TARGET - max(world.FOREIGN_P + world.FOREIGN_B, sum(map(market.is_foreign, t.players))) + rng.choice([-1, 0, 0, 1])
+              for t in order}
     going = set(order)
     for rnd in range(2, 11):
         for t in order if rnd % 2 == 0 else order[::-1]:
-            native = sum(p.origin != '外国人' for p in t.players)
+            native = sum(not market.is_foreign(p) for p in t.players)
             if t in going and native < target[t]:
                 take(t, max(pool, key=lambda p: score(t, p)), rnd)
             else:
@@ -165,15 +168,35 @@ def draft(w):
 
 def foreigners(w):
     """外国人選手を補強し、投手2人・野手2人に戻す"""
-    rng, used = w.rng, w.used_names(foreign=True)
     for t in w.teams.values():
         for pit, n in ((True, world.FOREIGN_P), (False, world.FOREIGN_B)):
-            for _ in range(n - sum(p.origin == '外国人' and (p.pos == 1) == pit for p in t.players)):
-                p = world.make_foreigner(w, t, pit, used, w.year + 1)
-                w.players[p.id] = p
-                world.give_numbers(rng, [p], t.players)
-                t.players.append(p)
-                w.event('入団', f'{t.name}が{p.name}({data.POS_LONG[p.pos]}、{p.home}出身)と契約', t.id, p.id)
+            lack = n - sum(market.is_foreign(p) and (p.pos == 1) == pit for p in t.players)
+            for _ in range(min(lack, LIMIT - len(t.players))):
+                hire(w, t, pit, w.year + 1)
+
+
+def hire(w, t, pit, entry_year):
+    p = world.make_foreigner(w, t, pit, w.used_names(foreign=True), entry_year)
+    w.players[p.id] = p
+    world.give_numbers(w.rng, [p], t.players, t.retired)
+    t.players.append(p)
+    w.event('入団', f'{t.name}が{p.name}({data.POS_LONG[p.pos]}、{p.home}出身)と契約。推定年俸{market.money(p.salary)}', t.id, p.id)
+
+
+def midseason(w):
+    """シーズン途中の補強(7月まで): 長く休む外国人や、力の足りない外国人の代わりと、トレード"""
+    rng = w.rng
+    if (w.date.month, w.date.day) > market.TRADE_DEADLINE:
+        return
+    limit = (w.date + datetime.timedelta(50)).isoformat()
+    for t in w.teams.values():
+        if len(t.players) >= LIMIT or sum(market.is_foreign(p) for p in t.players) >= FOREIGN_MAX:
+            continue
+        bad = [p for p in t.players if market.is_foreign(p) and (p.inj_until > limit or not p.first and w.date.month >= 5)]
+        if bad and rng.random() < MID_HIRE:
+            hire(w, t, bad[0].pos == 1, w.year)
+    if rng.random() < market.TRADE_WEEKLY:
+        market.try_trade(w, season=True)
 
 
 # ---------------------------------------------------------------- 年度替わり
@@ -203,22 +226,37 @@ def to_relief(w, t):
 def new_year(w):
     """2月1日。年度を進め、選手を1年分変化させ、成績を空にして新しい日程を組む"""
     w.year += 1
-    w.clinched, w.champion = {}, None
-    for i in [i for i, p in w.players.items() if p.status != 'active']:     # 去った選手は DB にだけ残す
+    for i in [i for i, p in w.players.items() if p.status == 'retired']:    # 去った選手は DB にだけ残す
         del w.players[i]
+    for p in w.players.values():
+        if p.status == 'abroad':
+            develop(w, p)
+            p.dirty = True
+    opening = schedule.make(w)
+    market.new_rich(w)
     for t in w.teams.values():
         t.w = t.l = t.t = t.rs = t.ra = 0
         for p in t.players:
             develop(w, p)
             p.close_year()
+            market.close_service(p)
             p.scout, p.form = round(w.rng.gauss(0, 2.0), 1), round(w.rng.gauss(0, 3.0), 2)
-            p.tired, p.streak, p.last_pit, p.last_start, p.demoted, p.first = 0.0, 0, '', '', '', 0
+            p.tired, p.streak, p.last_pit, p.last_start, p.demoted, p.first, p.since = 0.0, 0, '', '', '', 0, ''
             p.inj_until = p.inj_name = ''
             p.dirty = True
         to_relief(w, t)
         roster.set_first(w, t, opening=True)
-    opening = schedule.make(w)
+    w.clinched, w.champion = {}, None
     w.event('球界', f'{w.year}年シーズンの日程が決まる。開幕は{opening.month}月{opening.day}日')
+
+
+def fa_sign(w):
+    market.fa_sign(w)
+    market.returns(w)
+
+
+STEPS = {'departures': departures, 'draft': draft, 'fa_declare': market.fa_declare, 'fa_sign': fa_sign, 'contracts': market.contracts,
+         'foreigners': foreigners, 'trades': market.trades, 'hall': hall.vote, 'new_year': new_year}
 
 
 def calendar(w):
@@ -228,4 +266,6 @@ def calendar(w):
     draft_day = end + datetime.timedelta(8 + (2 - end.weekday()) % 7)      # 8日以上あとの木曜
     # 表彰は、去る選手がまだ球団にいるうちに決める
     return {end + datetime.timedelta(3): 'awards', end + datetime.timedelta(6): 'departures', draft_day: 'draft',
+            draft_day + datetime.timedelta(6): 'fa_declare', draft_day + datetime.timedelta(16): 'fa_sign',
+            datetime.date(y, 12, 10): 'contracts', datetime.date(y, 12, 20): 'trades', datetime.date(y + 1, 1, 15): 'hall',
             datetime.date(y, 12, 15): 'foreigners', datetime.date(y + 1, 2, 1): 'new_year'}

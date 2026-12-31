@@ -12,7 +12,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 from baseball import season, world  # noqa: E402
 from baseball.model import World  # noqa: E402
 
-TABLES = ('player', 'team', 'game', 'pa', 'event', 'season_bat', 'season_pit', 'series', 'award', 'draft', 'team_season')
+TABLES = ('player', 'team', 'game', 'pa', 'event', 'season_bat', 'season_pit', 'series', 'award', 'draft', 'team_season', 'move', 'hall')
 
 
 def run(path, seed, reopen):

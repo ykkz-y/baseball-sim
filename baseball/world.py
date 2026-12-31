@@ -1,7 +1,7 @@
 """新しい世界を作る: 12球団と、それぞれの選手"""
 import datetime
 
-from . import data, db, names, roster, schedule
+from . import data, db, market, names, roster, schedule
 from .model import BAT_ABIL, PIT_ABIL, Player, Team, World
 
 # 1球団の人数。守備位置は本職
@@ -85,6 +85,7 @@ def make_foreigner(w, team, pit, used, entry_year):
     p = make_player(w, team.id, pos, role, names.foreigner(rng, used), '外国人', rng.randint(26, 33), rng.gauss(48, 6), 0, entry_year,
                     rng.choice(data.COUNTRIES))
     p.id = w.new_id()
+    p.salary = market.pay(max(4000, market.base_salary(p) * 1.3))
     return p
 
 
@@ -105,10 +106,10 @@ def make_native(w, team, pos, role, used, quality):
     return p
 
 
-def give_numbers(rng, players, mates=()):
-    """背番号。力のある選手ほど小さい番号になりやすい。mates はすでに番号のある同僚"""
+def give_numbers(rng, players, mates=(), retired=()):
+    """背番号。力のある選手ほど小さい番号になりやすい。mates はすでに番号のある同僚、retired は永久欠番"""
     free = {True: [*range(11, 70)], False: [*range(0, 10), *range(22, 70)]}   # 投手, 野手
-    taken = {p.number for p in mates}
+    taken = {p.number for p in mates} | set(retired)
     for p in sorted(players, key=lambda p: -roster.value(p) + rng.gauss(0, 6)):
         cands = [n for n in free[p.pos == 1] if n not in taken] or [n for n in range(100) if n not in taken]
         p.number = cands[min(len(cands) - 1, int(rng.expovariate(1 / 5)))]
@@ -141,10 +142,13 @@ def new_world(path, seed, start_year=2027):
                       for pit, n in ((True, FOREIGN_P), (False, FOREIGN_B)) for _ in range(n)]
         w.players.update({p.id: p for p in t.players})
     even_out(w)
-    for t in w.teams.values():
-        give_numbers(w.rng, t.players)
-        roster.set_first(w, t, opening=True)
     w.date = schedule.make(w) - datetime.timedelta(1)
+    for t in w.teams.values():
+        t.rich = round(w.rng.gauss(0, .7), 3)
+        give_numbers(w.rng, t.players)
+        for p in t.players:
+            market.estimate_past(w, p)
+        roster.set_first(w, t, opening=True)
     w.event('球界', f'{w.year}年シーズンの日程が決まる')
     w.flush()
     return w

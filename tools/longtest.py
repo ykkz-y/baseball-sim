@@ -1,10 +1,11 @@
 """何十年も回し、能力・成績・戦力の均衡が時代とともに流れないかを見る
 
 使い方: python tools/longtest.py [年数] [世界の数] [最初のシード] [--fast]
---fast は試合を省き、引退・ドラフト・成長だけを回す(順位は乱数)。能力の調整に使う
+--fast は試合を省き、引退・ドラフト・成長だけを回す(順位は戦力と乱数で決める)。能力の調整に使う
 """
 import collections
 import concurrent.futures
+import datetime
 import os
 import statistics
 import sys
@@ -21,23 +22,32 @@ from simtest import check_season  # noqa: E402
 mean = statistics.mean
 
 
+def strength(t):
+    """一軍級の選手の平均の力"""
+    return mean(sorted(map(roster.value, t.players), reverse=True)[:28])
+
+
 def snapshot(w):
     """開幕時点の球界の姿"""
     bat, pit = [], []
     for t in w.teams.values():
-        assert 64 <= len(t.players) <= 70, (t.name, len(t.players))
+        assert 60 <= len(t.players) <= 70, (t.name, len(t.players))
         assert len({p.number for p in t.players}) == len(t.players), '背番号の重複'
         assert sum(p.first for p in t.players) == 31, '一軍の人数'
         bat += sorted((roster.bat_value(p) for p in t.players if p.pos != 1), reverse=True)[:11]
         pit += sorted((roster.value(p) for p in t.players if p.pos == 1), reverse=True)[:13]
-    ps = list(w.players.values())
+    ps = [p for p in w.players.values() if p.status == 'active']
+    pay = sorted(p.salary for p in ps)
     count = collections.Counter(p.role or p.pos for p in ps)
     abil = {k: mean(getattr(p, k) for p in ps if p.first and (p.pos == 1) == (k in PIT_ABIL)) for k in BAT_ABIL + PIT_ABIL}
     return dict(abil=abil, bat=mean(bat), batmax=max(bat), pit=mean(pit), pitmax=max(pit), age=mean(map(w.age, ps)),
                 firstage=mean(w.age(p) for p in ps if p.first), old=sum(w.age(p) >= 35 for p in ps),
                 young=sum(w.age(p) <= 22 and p.first for p in ps),
-                size=len(ps) / 12, count=[count[k] / 12 for k in ('SP', 'RP', 2, 3, 4, 5, 6, 7, 8, 9)],
-                sd=statistics.pstdev(mean(sorted(map(roster.value, t.players), reverse=True)[:28]) for t in w.teams.values()))
+                size=len(ps) / 12,
+                oku=sum(v >= 10000 for v in pay), paymax=pay[-1], paymean=mean(pay),
+                abroad=len(w.players) - len(ps),
+                rich=statistics.pstdev(t.rich for t in w.teams.values()), count=[count[k] / 12 for k in ('SP', 'RP', 2, 3, 4, 5, 6, 7, 8, 9)],
+                sd=statistics.pstdev(map(strength, w.teams.values())))
 
 
 def run(args):
@@ -46,16 +56,25 @@ def run(args):
     path = os.path.join(d, 'x.db')
     t0 = time.time()
     w = world.new_world(path, seed)
-    rows, q = [], w.con.execute
+    rows, q, champs = [], w.con.execute, collections.Counter()
     for _ in range(years):
         row = snapshot(w)
         y = w.year
         if fast:
-            for t in w.teams.values():
-                t.w = w.rng.randint(50, 90)
+            avg = mean(map(strength, w.teams.values()))
+            for t in w.teams.values():      # 戦力1点でおよそ5勝、運で6勝ほどぶれる
+                t.w = min(110, max(30, round(70 + (strength(t) - avg) * 5 + w.rng.gauss(0, 6))))
                 t.l = 140 - t.w
-            for step in (offseason.departures, offseason.draft, offseason.foreigners, offseason.new_year):
-                step(w)
+            for lg in 'EW':
+                champs[w.standings(lg)[0].id] += 1
+            for p in w.players.values():        # 一軍の選手は1年分の登録日数を過ごしたことにする
+                p.days, p.since = 145 * p.first, ''
+            w.off_from = f'{y}-10-31'
+            w.date = datetime.date(y, 10, 31)
+            for day, step in sorted(offseason.calendar(w).items()):
+                w.date = day
+                if step not in ('awards', 'contracts'):     # 成績が要るもの
+                    offseason.STEPS[step](w)
                 w.flush()
         else:
             while w.year == y:
@@ -71,6 +90,12 @@ def run(args):
     out['ages'] = [r[0] for r in q("SELECT p.left_year - CAST(substr(p.birth, 1, 4) AS INT) FROM player p WHERE status='retired' AND origin!='外国人'")]
     out['picks'] = q('SELECT COUNT(*) FROM draft').fetchone()[0] / years / 12
     out['kinds'] = {k: n / years for k, n in q('SELECT kind, COUNT(*) FROM event GROUP BY 1')}
+    out['moves'] = {k: n / years for k, n in q('SELECT kind, COUNT(*) FROM move GROUP BY 1')}
+    out['hall'] = [tuple(r) for r in q('''SELECT h.year, p.name, p.pos, p.role, h.pct FROM hall h
+        JOIN player p ON p.id=h.player_id WHERE elected=1 ORDER BY 1''')]
+    out['ballot'] = q('SELECT COUNT(*) FROM hall').fetchone()[0] / years
+    out['numbers'] = [len(t.retired) for t in w.teams.values()]
+    out['champs'] = [champs[t] for t in w.teams]
     if not fast:
         out['champs'] = [r[0] for r in q("SELECT COUNT(x.rank) FROM team t LEFT JOIN team_season x ON x.team_id=t.id AND x.rank=1 GROUP BY t.id")]
         out['js'] = q("""SELECT COUNT(*) FROM series s JOIN team_season x ON x.year=s.year AND x.team_id=s.winner
@@ -114,6 +139,11 @@ def main():
     ages = [a for r in res for a in r['ages']]
     print(f'去る年齢 平均{mean(ages):.1f} 最高{max(ages)}  指名 {mean(r["picks"] for r in res):.1f}人/球団')
     print('年あたりのニュース', {k: round(v, 1) for k, v in res[0]['kinds'].items()})
+    print('年あたりの移籍', {k: round(mean(r['moves'].get(k, 0) for r in res), 1) for k in res[0]['moves']})
+    for r in res:
+        print(f'殿堂 {len(r["hall"])}人 候補 年{r["ballot"]:.1f}人 永久欠番', r['numbers'], r['hall'][-3:])
+    top = [sorted(r['champs'], reverse=True) for r in res]
+    print('優勝回数の平均(多い順)', [round(mean(c[i] for c in top), 1) for i in range(12)])
     if fast:
         return
     for r in res:

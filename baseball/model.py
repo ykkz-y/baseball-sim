@@ -18,7 +18,7 @@ class Player:
     BASE = ['id', 'name', 'team_id', 'number', 'pos', 'role', 'throws', 'bats', 'birth', 'origin', 'home', 'entry_year',
             'height', 'weight', 'apt', 'pitches'] + BAT_ABIL + PIT_ABIL
     STATE = ['first', 'form', 'scout', 'inj_until', 'inj_name', 'demoted', 'tired', 'streak', 'last_pit', 'last_start',
-             'gap', 'peak', 'status', 'left_year']
+             'gap', 'peak', 'status', 'left_year', 'salary', 'service', 'days', 'since', 'fa', 'fa_year', 'moved']
     COLS = BASE + STATE
     __slots__ = COLS + ['dirty', 'bat', 'pit', 'fbat', 'fpit', 'past']
 
@@ -34,8 +34,15 @@ class Player:
         self.role = self.pitches = ''
         self.gap = 0.0          # 伸びしろ。まだ能力になっていない分
         self.peak = 27          # 全盛期に入る年齢
-        self.status = 'active'  # 去った選手は 'retired'
+        self.status = 'active'  # 去った選手は 'retired'、海外の球団にいる選手は 'abroad'
         self.left_year = None
+        self.salary = 500       # 推定年俸(万円)
+        self.service = 0        # 去年までの一軍登録日数(1年は145日まで)
+        self.days = 0           # 今季の一軍登録日数。登録中の分は抹消のときに足す
+        self.since = ''         # いまの登録が始まった日
+        self.fa = 0             # FA を宣言して、行き先を探しているか
+        self.fa_year = None     # 最後に FA を宣言した年度
+        self.moved = None       # 最後にトレードされた年度
         self.apt = {}
         for k, v in kw.items():
             setattr(self, k, v)
@@ -55,6 +62,12 @@ class Player:
         self.bat, self.pit = [0] * len(BAT), [0] * len(PIT)
         self.fbat, self.fpit = [0] * len(BAT), [0] * len(PIT)
 
+    def leave_first(self, date):
+        """一軍登録を外れる。登録されていた日数を数える"""
+        if self.since:
+            self.days += (date - datetime.date.fromisoformat(self.since)).days
+        self.first, self.since, self.dirty = 0, '', True
+
     def row(self):
         return [json.dumps(self.apt) if c == 'apt' else getattr(self, c) for c in self.COLS]
 
@@ -71,14 +84,19 @@ class Player:
 
 
 class Team:
-    COLS = ['id', 'name', 'short', 'league', 'color', 'park', 'roof', 'pf_hr', 'pf_hit', 'w', 'l', 't', 'rs', 'ra']
+    COLS = ['id', 'name', 'short', 'league', 'color', 'park', 'roof', 'pf_hr', 'pf_hit', 'w', 'l', 't', 'rs', 'ra', 'rich', 'retired']
     __slots__ = COLS + ['players']
 
     def __init__(self, **kw):
         self.w = self.l = self.t = self.rs = self.ra = 0
         self.players = []
+        self.rich = 0.0         # 資金力。0 が平均で、おおむね -1.5〜1.5
+        self.retired = {}       # 永久欠番: 背番号 → 選手の id
         for k, v in kw.items():
             setattr(self, k, v)
+
+    def row(self):
+        return [json.dumps(self.retired) if c == 'retired' else getattr(self, c) for c in self.COLS]
 
     @property
     def games(self):
@@ -96,6 +114,7 @@ class World:
         self.year = self.start_year = 2027      # 年度(2月に替わる)と、世界の最初の年度
         self.date = datetime.date(2027, 3, 25)  # 終わった最後の日
         self.phase = 'season'   # season = 公式戦 / post = CS と日本シリーズ / off = それ以外
+        self.opening = ''       # 今季の開幕日
         self.off_from = ''      # 日本シリーズが終わった日
         self.champion = None    # 日本一の球団の id
         self.last_id = 0
@@ -116,7 +135,7 @@ class World:
 
     def used_names(self, foreign=False):
         """新しい選手に使わない名前。去ってから長くたった選手の名前は、また使ってよい"""
-        return {r[0] for r in self.con.execute("SELECT name FROM player WHERE status='active' OR left_year>?",
+        return {r[0] for r in self.con.execute("SELECT name FROM player WHERE status!='retired' OR left_year>?",
                                                (self.year - (5 if foreign else 40),))} | {p.name for p in self.players.values()}
 
     def standings(self, league):
@@ -138,10 +157,10 @@ class World:
             self.con.executemany(f'INSERT OR REPLACE INTO {table} VALUES({",".join("?" * (4 + len(cols)))})', rows)
         for p in ps:
             p.dirty = False
-        self.con.executemany(f'INSERT OR REPLACE INTO team VALUES({",".join("?" * len(Team.COLS))})',
-                             [[getattr(t, c) for c in Team.COLS] for t in self.teams.values()])
+        self.con.executemany(f'INSERT OR REPLACE INTO team({",".join(Team.COLS)}) VALUES({",".join("?" * len(Team.COLS))})',
+                             [t.row() for t in self.teams.values()])
         db.set_meta(self.con, year=self.year, date=self.date.isoformat(), phase=self.phase, clinched=self.clinched,
-                    off_from=self.off_from, champion=self.champion, last_id=self.last_id, start_year=self.start_year,
+                    off_from=self.off_from, champion=self.champion, last_id=self.last_id, start_year=self.start_year, opening=self.opening,
                     rng=self.rng.getstate())
 
     @classmethod
@@ -150,21 +169,24 @@ class World:
         w = cls(con, path)
         m = db.get_meta(con)
         w.date = datetime.date.fromisoformat(m['date'])
-        for k in ('year', 'phase', 'clinched', 'off_from', 'champion', 'last_id', 'start_year'):
+        for k in ('year', 'phase', 'clinched', 'off_from', 'champion', 'last_id', 'start_year', 'opening'):
             setattr(w, k, m[k])
         v, state, g = m['rng']
         w.rng.setstate((v, tuple(state), g))
         for r in con.execute('SELECT * FROM team'):
-            w.teams[r['id']] = Team(**dict(r))
-        for r in con.execute('SELECT * FROM player WHERE status=\'active\' ORDER BY id'):
+            w.teams[r['id']] = Team(**dict(r) | dict(retired={int(k): v for k, v in json.loads(r['retired']).items()}))
+        for r in con.execute('SELECT * FROM player WHERE status IN (\'active\', \'abroad\') ORDER BY id'):
             p = w.players[r['id']] = Player.from_row(r)
-            w.teams[p.team_id].players.append(p)
+            if p.status == 'active':
+                w.teams[p.team_id].players.append(p)
         for table, cols, first, farm in (('season_bat', BAT, 'bat', 'fbat'), ('season_pit', PIT, 'pit', 'fpit')):
             for r in con.execute(f'SELECT * FROM {table} WHERE year=?', (w.year,)):
-                if r['player_id'] in w.players:
-                    setattr(w.players[r['player_id']], first if r['lv'] == 1 else farm, [r[c] for c in cols])
-            for r in con.execute(f'''SELECT player_id, {",".join(f"SUM({c})" for c in cols)} FROM {table}
-                    WHERE year<? AND lv=1 GROUP BY 1''', (w.year,)):
-                if r[0] in w.players:
-                    w.players[r[0]].past[first] = list(r)[1:]
+                p = w.players.get(r['player_id'])
+                if p and p.status == 'active' and p.team_id == r['team_id']:
+                    setattr(p, first if r['lv'] == 1 else farm, [r[c] for c in cols])
+            # 今季の今の球団での分を除いた残りが、去年まで(と、今季の前の球団)の通算
+            for r in con.execute(f'SELECT player_id, {",".join(f"SUM({c})" for c in cols)} FROM {table} WHERE lv=1 GROUP BY 1'):
+                p = w.players.get(r[0])
+                if p:
+                    p.past[first] = [a - b for a, b in zip(list(r)[1:], getattr(p, first))]
         return w

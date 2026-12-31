@@ -1,7 +1,10 @@
 """首脳陣の判断のうち、試合の外のもの: 一軍登録、先発ローテーション、打順と守備位置"""
 import datetime
 
+from . import market
+
 FIRST_SP, FIRST_RP, FIRST_FIELDERS = 6, 8, 17   # 一軍登録31人の内訳(ベンチ入りは、休みの先発5人を除く26人)
+FIRST_FOREIGN = 4       # 一軍に登録する外国人の上限
 DEMOTE_DAYS = 10        # 抹消から再登録できるまでの日数
 KEEP_BONUS = 3.0        # いま一軍にいる選手をどれだけ優先するか。小さいと入れ替えが増える
 FORM_SEEN = 0.6         # 首脳陣が調子をどれだけ見抜くか
@@ -46,6 +49,8 @@ def set_first(w, t, opening=False):
     score = {p: seen(p) + (KEEP_BONUS if p.first else 0) for p in t.players
              if not p.inj_until and (opening or p.first or not p.demoted or p.demoted <= limit)}
     order = sorted(score, key=score.get, reverse=True)
+    foreign = [p for p in order if market.is_foreign(p)]
+    order = [p for p in order if p not in foreign[FIRST_FOREIGN:]]
     chosen = [p for p in order if p.role == 'SP'][:FIRST_SP] + [p for p in order if p.role == 'RP'][:FIRST_RP]
     fielders = [p for p in order if p.pos != 1]
     pick = [p for p in fielders if p.pos == 2][:3]
@@ -59,7 +64,11 @@ def set_first(w, t, opening=False):
         now = p in chosen
         if now != bool(p.first):
             (up if now else down).append(p)
-            p.first = int(now)
+            if now:
+                # 登録日数は公式戦の間だけ数える
+                p.first, p.since = 1, '' if w.phase == 'post' else max(w.date.isoformat(), w.opening)
+            else:
+                p.leave_first(w.date)
             p.demoted = '' if now or opening else w.date.isoformat()
             p.dirty = True
     return up, down

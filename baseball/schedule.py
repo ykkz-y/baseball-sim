@@ -77,6 +77,7 @@ def make(w):
     games.sort()
     w.con.executemany("INSERT INTO game(year, date, home, away, inter, status) VALUES(?,?,?,?,?,'予定')",
                       [(w.year, d.isoformat(), h, a, x) for d, h, a, x in games])
+    w.opening = first.isoformat()
     return first
 
 

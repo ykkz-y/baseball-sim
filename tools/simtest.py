@@ -43,9 +43,10 @@ def check_season(w, year):
     # 公式戦の1試合ごとの記録の合計が、シーズン成績と一致する
     for table, line, cols in (('season_bat', 'bat_line', BAT), ('season_pit', 'pit_line', PIT)):
         sums = ','.join(f'SUM(l.{c})' for c in cols)
-        a = {r[0]: tuple(r)[1:] for r in q(f"SELECT player_id,{sums} FROM game g JOIN {line} l ON l.game_id=g.id "
-                                           "WHERE g.year=? AND g.kind='R' GROUP BY 1", (year,))}
-        b = {r[0]: tuple(r)[1:] for r in q(f'SELECT player_id,{",".join(cols)} FROM {table} WHERE lv=1 AND year=?', (year,))}
+        rows = q(f"""SELECT player_id,team_id,{sums} FROM game g JOIN {line} l ON l.game_id=g.id
+            WHERE g.year=? AND g.kind='R' GROUP BY 1, 2""", (year,))
+        a = {tuple(r)[:2]: tuple(r)[2:] for r in rows}
+        b = {tuple(r)[:2]: tuple(r)[2:] for r in q(f'SELECT player_id,team_id,{",".join(cols)} FROM {table} WHERE lv=1 AND year=?', (year,))}
         assert a == b, line
     assert not q('SELECT 1 FROM season_bat WHERE year=? AND lv=1 AND (pa != ab+bb+hbp+sh+sf OR h > ab)', (year,)).fetchall(), '打席の内訳'
     assert not q('SELECT 1 FROM season_pit WHERE year=? AND er > r', (year,)).fetchall(), '自責点が失点より多い'

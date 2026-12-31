@@ -21,34 +21,43 @@ def main_pos(w, year):
     return out
 
 
+def contributions(w, year, lg):
+    """リーグの各選手の働き(得点に直した貢献)と、表彰に添える成績。(働き, 成績, 守った位置, 投手の成績) を返す"""
+    pos = main_pos(w, year)
+    bat, pit = stats.batting(w, year, 1, lg), stats.pitching(w, year, 1, lg)
+    era = sum(r['er'] for r in pit) * 27 / sum(r['outs'] for r in pit)
+    value, line = {}, {}
+    for r in bat:
+        pid = r['player_id']
+        if pid not in w.players or not r['pa']:
+            continue
+        at = pos[pid][0] if pid in pos else r['pos']
+        runs = sum(r[k] * v for k, v in WEIGHT.items()) + r['h'] * SINGLE + (r['ab'] - r['h']) * OUT
+        runs += (r['pa'] / 600) * (20 + POS_RUNS[at] + (w.players[pid].fld - 50) * (.35 if at not in (3, 10) else .1))
+        value[pid] = runs
+        line[pid] = r, f'{stats.rate3(r["avg"] or 0)} {r["hr"]}本 {r["rbi"]}打点'
+    for r in pit:
+        pid = r['player_id']
+        if pid not in w.players or not r['outs']:
+            continue
+        relief = r['sv'] * .45 + r['hld'] * .25
+        value[pid] = (era * 1.28 - r['era']) * r['outs'] / 27 + relief + r['w'] * .5
+        rec = f'{r["w"]}勝{r["l"]}敗' + (f' {r["sv"]}S' if r['sv'] >= 10 else f' {r["hp"]}HP' if r['gs'] < 5 else '')
+        line[pid] = r, f'{rec} 防御率{r["era"]:.2f}'
+    return value, line, pos, pit
+
+
 def decide(w):
     """表彰を決めて award 表に入れ、ニュースにする"""
     year = w.year
-    pos = main_pos(w, year)
     prior = {}
     for table, col in (('season_bat', 'pa'), ('season_pit', 'outs')):
         prior[col] = dict(w.con.execute(f'SELECT player_id, SUM({col}) FROM {table} WHERE lv=1 AND year<? GROUP BY 1', (year,)).fetchall())
     for lg, name in data.LEAGUES.items():
         rank = {t.id: i for i, t in enumerate(w.standings(lg), 1)}
-        bat, pit = stats.batting(w, year, 1, lg), stats.pitching(w, year, 1, lg)
-        era = sum(r['er'] for r in pit) * 27 / sum(r['outs'] for r in pit)
-        value, line = {}, {}
-        for r in bat:
-            if r['pa'] < 100 or r['player_id'] not in pos:
-                continue
-            at, n = pos[r['player_id']]
-            p = w.players[r['player_id']]
-            runs = sum(r[k] * v for k, v in WEIGHT.items()) + r['h'] * SINGLE + (r['ab'] - r['h']) * OUT
-            runs += (r['pa'] / 600) * (20 + POS_RUNS[at] + (p.fld - 50) * (.35 if at not in (3, 10) else .1))
-            value[r['player_id']] = runs
-            line[r['player_id']] = r, f'{stats.rate3(r["avg"])} {r["hr"]}本 {r["rbi"]}打点'
-        for r in pit:
-            if r['outs'] < 60:
-                continue
-            relief = r['sv'] * .45 + r['hld'] * .25
-            value[r['player_id']] = (era * 1.28 - r['era']) * r['outs'] / 27 + relief + r['w'] * .5
-            rec = f'{r["w"]}勝{r["l"]}敗' + (f' {r["sv"]}S' if r['sv'] >= 10 else f' {r["hp"]}HP' if r['gs'] < 5 else '')
-            line[r['player_id']] = r, f'{rec} 防御率{r["era"]:.2f}'
+        value, line, pos, pit = contributions(w, year, lg)
+        # 出番の少ない選手は表彰の対象にしない
+        value = {p: v for p, v in value.items() if line[p][0].get('pa', 0) >= 100 and p in pos or line[p][0].get('outs', 0) >= 60}
 
         def give(kind, pid, news=True):
             r, text = line[pid]

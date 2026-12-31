@@ -150,6 +150,10 @@ class App:
                 return api.titles(w, q.get('year'))
             if ep == 'draft':
                 return api.draft(w, q.get('year'))
+            if ep == 'moves':
+                return api.market_year(w, q.get('year'))
+            if ep == 'hall':
+                return api.hall(w, q.get('year'))
             if ep == 'records':
                 return dict(rows=stats.records(w))
             if ep == 'calendar':

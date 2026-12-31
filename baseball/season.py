@@ -31,7 +31,7 @@ def advance_day(w):
         if todo == 'awards':
             awards.decide(w)
         elif todo:
-            getattr(offseason, todo)(w)
+            offseason.STEPS[todo](w)
             if todo == 'new_year':
                 w.off_from = ''
     elif w.date.weekday() == 0:
@@ -171,7 +171,8 @@ def injure(w, p, rate, gid):
     name, days = w.rng.choice(data.PITCHER_INJURIES if p.pos == 1 else data.INJURIES)
     days = max(10, round(days * w.rng.lognormvariate(0, .5)))
     p.inj_name, p.inj_until = name, (w.date + datetime.timedelta(days)).isoformat()
-    p.first, p.demoted, p.dirty = 0, w.date.isoformat(), True
+    p.leave_first(w.date)
+    p.demoted = w.date.isoformat()
     t = w.teams[p.team_id]
     w.event('故障', f'{p.name}({t.name})が{name}で登録抹消。全治およそ{max(2, round(days / 7))}週間', t.id, p.id, gid)
     up, down = roster.set_first(w, t)
@@ -190,8 +191,10 @@ def weekly(w):
     for p in w.players.values():
         p.form = round(p.form * FORM_KEEP + w.rng.gauss(0, FORM_SD), 2)
         p.dirty = True
-        if not p.first and not p.inj_until and w.phase == 'season':
+        if p.status == 'active' and not p.first and not p.inj_until and w.phase == 'season':
             farm(w, p)
+    if w.phase == 'season':
+        offseason.midseason(w)
     for t in w.teams.values():
         report(w, t, *roster.set_first(w, t))
 
@@ -279,5 +282,9 @@ def finish(w):
             w.con.execute('INSERT INTO award VALUES(?,?,?,?,?,?)', (w.year, lg, title, p['player_id'], p['team_id'], text))
             w.event('タイトル', f'{name} {title}: {p["name"]}({p["team"]}) {text}', p['team_id'], p['player_id'])
     w.event('球界', f'{w.year}年の公式戦が全日程を終える')
+    for p in w.players.values():      # 登録日数は公式戦の終わりまで
+        if p.since:
+            p.days += (w.date - datetime.date.fromisoformat(p.since)).days + 1
+            p.since, p.dirty = '', True
     w.phase = 'post'
     postseason.begin(w)
