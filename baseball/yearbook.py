@@ -146,7 +146,7 @@ def book(w, year):
     if y not in ys:
         raise KeyError(y)
     q = w.con.execute
-    events = [dict(r) for r in q('SELECT * FROM event WHERE date>=? AND date<? ORDER BY date, id', (f'{y}-02-01', f'{y + 1}-02-01'))]
+    events = [dict(r) for r in q(api.NEWS_SQL + 'date>=? AND date<? ORDER BY date, id', (f'{y}-02-01', f'{y + 1}-02-01'))]
     awards = [dict(r) for r in q('''SELECT a.*, p.name FROM award a JOIN player p ON p.id=a.player_id WHERE a.year=? ORDER BY a.rowid''', (y,))]
     # 見出し: 優勝と日本一
     lead = []

@@ -104,7 +104,14 @@ const KIND = { C1: 'CSファースト', C2: 'CSファイナル', JS: '日本シ�
 const cards = (gs, d) => (gs.length ? `<div class="games">${gs.map((g) => gameCard(g, d)).join('')}</div>` : '<p class="muted">試合はありません</p>');
 function newsList(rows, withDate = true) {
   if (!rows.length) return '<p class="muted">ニュースはありません</p>';
-  const link = (n) => (n.kind === '中止' ? esc(n.text) : `<a href="${n.game_id && n.kind !== '故障' ? `#/game/${n.game_id}` : n.player_id ? `#/player/${n.player_id}` : n.team_id ? `#/team/${n.team_id}` : `#/day/${n.date}`}">${esc(n.text)}</a>`);
+  // 文中の選手名と球団名だけをリンクにする
+  const link = (n) => {
+    const to = new Map(st.teams.map((t) => [t.name, `#/team/${t.id}`]));
+    (n.others || []).forEach(([name, id]) => to.set(name, `#/player/${id}`));
+    if (n.pname) to.set(n.pname, `#/player/${n.player_id}`);
+    const names = [...to.keys()].sort((a, b) => b.length - a.length).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return n.text.split(new RegExp(`(${names.join('|')})`)).map((x) => (to.has(x) ? `<a href="${to.get(x)}">${esc(x)}</a>` : esc(x))).join('');
+  };
   return `<ul class="news">${rows.map((n) => `<li>${withDate ? `<span class="dt">${withDate === 'y' ? n.date.slice(0, 4) + '/' : ''}${md(n.date)}</span>` : ''}<span class="k">${esc(n.kind)}</span><span>${link(n)}</span></li>`).join('')}</ul>`;
 }
 // 年の切り替え。href は年を受け取ってハッシュを返す

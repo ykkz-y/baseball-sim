@@ -119,8 +119,19 @@ def games(w, where, args):
     return [dict(r) for r in w.con.execute(GAME_SQL + where, args)]
 
 
+# ニュース。文中の選手名をリンクにできるよう、名前も添える
+NEWS_SQL = 'SELECT *, (SELECT name FROM player p WHERE p.id=event.player_id) pname FROM event WHERE '
+
+
 def news(w, where='1', args=(), limit=60):
-    return [dict(r) for r in w.con.execute(f'SELECT * FROM event WHERE {where} ORDER BY date DESC, id DESC LIMIT ?', (*args, limit))]
+    rows = [dict(r) for r in w.con.execute(NEWS_SQL + f'{where} ORDER BY date DESC, id DESC LIMIT ?', (*args, limit))]
+    moved = {}      # 日付 → その日に移籍した選手。交換相手や補償の選手は event に番号がない
+    for r in rows:
+        if r['kind'] in ('トレード', 'FA'):
+            if r['date'] not in moved:
+                moved[r['date']] = moves(w, 'm.date=?', (r['date'],))
+            r['others'] = [[m['name'], m['player_id']] for m in moved[r['date']] if m['player_id'] != r['player_id'] and m['name'] in r['text']]
+    return rows
 
 
 def home(w):
