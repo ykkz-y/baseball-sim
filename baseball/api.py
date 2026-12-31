@@ -1,0 +1,197 @@
+"""画面に渡すデータの読み出し"""
+import datetime
+import json
+
+from . import data, roster, schedule, stats
+from .db import BAT, PIT
+from .model import BAT_ABIL, PIT_ABIL
+
+WEEK = '月火水木金土日'
+BATTED = {'GO': 'ゴロ', 'FC': 'ゴロ', 'FO': '飛', 'LO': '直', 'DP': '併打', 'SF': '犠飛', 'SH': '犠打', 'SX': '犠打失', 'E': '失',
+          '1B': '安', '2B': '二', '3B': '三', 'HR': '本', 'IH': '内安'}
+FIXED = {'K': '三振', 'BB': '四球', 'HBP': '死球', 'SB': '盗塁', 'CS': '盗塁死'}
+LONG = {'GO': 'ゴロ', 'FC': 'ゴロで走者が封殺', 'FO': 'フライ', 'LO': 'ライナー', 'DP': 'ゴロ併殺打', 'SF': '犠牲フライ', 'SH': '犠打',
+        'SX': 'へのバント失敗', 'E': 'の失策で出塁', '1B': '安打', '2B': '二塁打', '3B': '三塁打', 'HR': '本塁打', 'IH': '内野安打'}
+DIR = {1: '投', 2: '捕', 3: '一', 4: '二', 5: '三', 6: '遊', 7: '左', 8: '中', 9: '右'}
+DIR_LONG = {1: '投手', 2: '捕手', 3: 'ファースト', 4: 'セカンド', 5: 'サード', 6: 'ショート', 7: 'レフト', 8: 'センター', 9: 'ライト'}
+
+
+def pa_text(res, long=False):
+    """打席の記号を「遊ゴロ」(表用)や「ショートゴロ」(経過用)に直す"""
+    if res in FIXED:
+        return FIXED[res]
+    kind, pos = res[:-1], int(res[-1])
+    return DIR_LONG[pos] + LONG[kind] if long else DIR[pos] + BATTED[kind]
+
+
+def day_label(d):
+    return f'{d.year}年{d.month}月{d.day}日({WEEK[d.weekday()]})'
+
+
+def status(w):
+    r = w.con.execute("SELECT MIN(date) FROM game WHERE status='予定'").fetchone()[0]
+    nxt = '全日程終了' if w.over else '次の試合 ' + day_label(datetime.date.fromisoformat(r))[5:] if r else ''
+    return dict(date=w.date.isoformat(), label=day_label(w.date), next=nxt, year=w.year, over=w.over,
+                teams=[dict(id=t.id, name=t.name, short=t.short, league=t.league, color=t.color) for t in w.teams.values()],
+                leagues=data.LEAGUES)
+
+
+def standings(w):
+    totals = {}
+    for table, cols in (('season_bat', ('ab', 'h', 'hr', 'sb')), ('season_pit', ('outs', 'er'))):
+        for r in w.con.execute(f'SELECT team_id, {",".join(f"SUM({c}) {c}" for c in cols)} FROM {table} WHERE year=? AND lv=1 GROUP BY 1',
+                               (w.year,)):
+            totals.setdefault(r['team_id'], {}).update(dict(r))
+    vs = {}
+    for h, a, hs, aws in w.con.execute("SELECT home, away, hs, aws FROM game WHERE year=? AND status='終了'", (w.year,)):
+        for me, op, x, y in ((h, a, hs, aws), (a, h, aws, hs)):
+            c = vs.setdefault((me, op), [0, 0, 0])
+            c[0 if x > y else 1 if x < y else 2] += 1
+    out = []
+    for lg, name in data.LEAGUES.items():
+        ts = w.standings(lg)
+        rows = []
+        for i, t in enumerate(ts):
+            d = totals.get(t.id, {})
+            up = ts[i - 1]
+            inter = [sum(v[k] for (me, op), v in vs.items() if me == t.id and w.teams[op].league != lg) for k in range(3)]
+            rows.append(dict(id=t.id, g=t.games, w=t.w, l=t.l, t=t.t, pct=t.pct if t.games else None,
+                             gb=((up.w - t.w) + (t.l - up.l)) / 2 if i else None, left=schedule.GAMES - t.games, rs=t.rs, ra=t.ra,
+                             hr=d.get('hr', 0), sb=d.get('sb', 0), avg=stats.div(d.get('h', 0), d.get('ab', 0)),
+                             era=stats.div(d.get('er', 0) * 27, d.get('outs', 0)), inter=inter,
+                             vs=[vs.get((t.id, o.id), [0, 0, 0]) for o in ts], champion=w.clinched.get(lg) == t.id))
+        out.append(dict(league=lg, name=name, rows=rows))
+    return out
+
+
+GAME_SQL = """SELECT g.id, g.date, g.home, g.away, g.inter, g.status, g.hs, g.aws, g.orig_date,
+  pw.id wid, pw.name wname, pl.id lid, pl.name lname, ps.id sid, ps.name sname FROM game g
+  LEFT JOIN player pw ON pw.id=g.win LEFT JOIN player pl ON pl.id=g.lose LEFT JOIN player ps ON ps.id=g.save """
+
+
+def games(w, where, args):
+    return [dict(r) for r in w.con.execute(GAME_SQL + where, args)]
+
+
+def news(w, where='1', args=(), limit=60):
+    return [dict(r) for r in w.con.execute(f'SELECT * FROM event WHERE {where} ORDER BY date DESC, id DESC LIMIT ?', (*args, limit))]
+
+
+def home(w):
+    last = w.con.execute("SELECT MAX(date) FROM game WHERE status='終了'").fetchone()[0]
+    tops = []
+    for lg, name in data.LEAGUES.items():
+        bat, pit = stats.batting(w, w.year, 1, lg), stats.pitching(w, w.year, 1, lg)
+        lists = []
+        for rows, table, picks in ((bat, stats.TITLES_BAT, ('avg', 'hr', 'rbi')), (pit, stats.TITLES_PIT, ('-era', 'w', 'so'))):
+            for _, key, cond, text in table:
+                if key in picks:
+                    k, sign = key.lstrip('-'), -1 if key[0] == '-' else 1
+                    rs = sorted((r for r in rows if r[k] is not None and (not cond or cond(r)) and r[k]), key=lambda r: -sign * r[k])[:5]
+                    lists.append(dict(key=k, rows=[dict(id=r['player_id'], name=r['name'], tid=r['team_id'], text=text(r)) for r in rs]))
+        tops.append(dict(name=name, lists=lists))
+    return dict(standings=standings(w), date=last, games=games(w, 'WHERE g.date=? ORDER BY g.id', (last,)) if last else [],
+                news=news(w, "kind NOT IN ('公示')", (), 25), tops=tops)
+
+
+def calendar(w, month):
+    return dict(month=month, months=[r[0] for r in w.con.execute('SELECT DISTINCT substr(date, 1, 7) FROM game WHERE year=? ORDER BY 1', (w.year,))],
+                games=games(w, 'WHERE g.date LIKE ? ORDER BY g.date, g.id', (month + '%',)))
+
+
+def day(w, date):
+    d = datetime.date.fromisoformat(date)
+
+    def near(op, fn):
+        return w.con.execute(f'SELECT {fn}(date) FROM game WHERE date{op}?', (date,)).fetchone()[0]
+    return dict(date=date, label=day_label(d), prev=near('<', 'MAX'), next=near('>', 'MIN'),
+                games=games(w, 'WHERE g.date=? ORDER BY g.id', (date,)), news=news(w, 'date=?', (date,), 200))
+
+
+def game(w, gid):
+    q = w.con.execute
+    g = dict(games(w, 'WHERE g.id=?', (gid,))[0])
+    g['label'], g['park'] = day_label(datetime.date.fromisoformat(g['date'])), w.teams[g['home']].park
+    if g['status'] != '終了':
+        return g
+    g['line'] = json.loads(q('SELECT line FROM game WHERE id=?', (gid,)).fetchone()[0])
+    join = 'JOIN player p ON p.id=l.player_id WHERE game_id=? ORDER BY ord'
+    g['bat'] = [dict(r) for r in q(f'SELECT l.*, p.name, p.bats FROM bat_line l {join}, sub', (gid,))]
+    g['pit'] = [dict(r) for r in q(f'SELECT l.*, p.name, p.throws FROM pit_line l {join}', (gid,))]
+    names = {r['player_id']: r['name'] for r in g['bat'] + g['pit']}
+    plays, cells, homers, count = [], {}, [], {}
+    for r in q('SELECT * FROM pa WHERE game_id=? ORDER BY seq', (gid,)):
+        res = r['res']
+        plays.append(dict(inn=r['inn'], half=r['half'], bat=r['bat'], pit=r['pit'], bn=names[r['bat']], pn=names[r['pit']],
+                          text=pa_text(res, True), res=res, outs=r['outs'], bases=r['bases'], runs=r['runs'], aws=r['aws'], hs=r['hs']))
+        if res not in ('SB', 'CS'):
+            hit = res[:2] in ('1B', '2B', '3B', 'HR', 'IH')
+            cells.setdefault(r['bat'], []).append([r['inn'], pa_text(res), int(hit), r['runs']])
+        if res.startswith('HR'):
+            count[r['bat']] = count.get(r['bat'], 0) + 1
+            before = q("""SELECT COALESCE(SUM(b.hr), 0) FROM bat_line b JOIN game g ON g.id=b.game_id
+                WHERE b.player_id=? AND g.year=? AND (g.date < ? OR (g.date = ? AND g.id < ?))""",
+                       (r['bat'], w.year, g['date'], g['date'], gid)).fetchone()[0]
+            homers.append(dict(id=r['bat'], name=names[r['bat']], no=before + count[r['bat']], inn=r['inn'], half=r['half'],
+                               runs=r['runs'], pit=names[r['pit']]))
+    g['plays'], g['cells'], g['homers'] = plays, cells, homers
+    for r in g['pit']:      # この試合までの勝敗とセーブ
+        r['rec'] = q("""SELECT SUM(l.w), SUM(l.l), SUM(l.sv) FROM pit_line l JOIN game g ON g.id=l.game_id
+            WHERE l.player_id=? AND g.year=? AND (g.date < ? OR (g.date = ? AND g.id <= ?))""",
+                     (r['player_id'], w.year, g['date'], g['date'], gid)).fetchone()[:]
+    return g
+
+
+def person(w, p):
+    d = {k: getattr(p, k) for k in ('id', 'name', 'number', 'pos', 'role', 'throws', 'bats', 'origin', 'home', 'entry_year', 'height', 'weight',
+                                    'birth', 'pitches', 'inj_until', 'inj_name', 'first')}
+    d['age'] = w.year - int(p.birth[:4])
+    d['tid'] = p.team_id
+    d['value'] = round(roster.value(p), 1)
+    d['abil'] = {k: getattr(p, k) for k in (PIT_ABIL if p.pos == 1 else BAT_ABIL)}
+    d['apt'] = sorted(([k, v] for k, v in p.apt.items()), key=lambda x: -x[1])
+    return d
+
+
+def team(w, tid):
+    t = w.teams[tid]
+    rows = []
+    for p in t.players:
+        d = person(w, p)
+        if p.pos == 1:
+            d['s'], d['f'] = stats.pit_rates(dict(zip(PIT, p.pit))), stats.pit_rates(dict(zip(PIT, p.fpit)))
+        else:
+            d['s'], d['f'] = stats.bat_rates(dict(zip(BAT, p.bat))), stats.bat_rates(dict(zip(BAT, p.fbat)))
+        rows.append(d)
+    done = games(w, "WHERE (g.home=? OR g.away=?) AND g.status='終了' ORDER BY g.date DESC, g.id DESC LIMIT 10", (tid, tid))
+    todo = games(w, "WHERE (g.home=? OR g.away=?) AND g.status='予定' ORDER BY g.date, g.id LIMIT 6", (tid, tid))
+    return dict(id=tid, name=t.name, park=t.park, roof=t.roof, pf_hr=t.pf_hr, league=t.league, w=t.w, l=t.l, t=t.t,
+                rank=w.standings(t.league).index(t) + 1, players=rows, done=done, todo=todo,
+                news=news(w, 'team_id=?', (tid,), 30))
+
+
+def player(w, pid):
+    p = w.players[pid]
+    d = person(w, p)
+    pit = p.pos == 1
+    table, line, rates = ('season_pit', 'pit_line', stats.pit_rates) if pit else ('season_bat', 'bat_line', stats.bat_rates)
+    d['years'] = [rates(r) for r in w.con.execute(f'SELECT * FROM {table} WHERE player_id=? ORDER BY lv, year', (pid,))]
+    d['log'] = [dict(r) for r in w.con.execute(f"""SELECT l.*, g.date, g.home, g.away, g.hs, g.aws FROM {line} l JOIN game g ON g.id=l.game_id
+        WHERE l.player_id=? ORDER BY g.date DESC, g.id DESC LIMIT 200""", (pid,))]
+    d['news'] = news(w, 'player_id=?', (pid,), 40)
+    return d
+
+
+def search(w, text):
+    text = text.replace(' ', '').replace('\u3000', '')
+    return [person(w, p) for p in w.players.values() if text and text in p.name.replace(' ', '')][:100]
+
+
+def leaders(w, kind, lv):
+    return dict(rows=(stats.pitching if kind == 'pit' else stats.batting)(w, w.year, lv))
+
+
+def titles(w):
+    return dict(over=w.over, year=w.year, leagues=[
+        dict(name=name, rows=[dict(title=t, id=r['player_id'], name=r['name'], tid=r['team_id'], text=text)
+                              for t, r, text in stats.titles(w, w.year, lg)]) for lg, name in data.LEAGUES.items()])

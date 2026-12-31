@@ -1,0 +1,74 @@
+"""SQLite のスキーマと接続"""
+import json
+import sqlite3
+
+VERSION = 1
+
+# 成績の列
+BAT = ('g', 'pa', 'ab', 'r', 'h', 'd', 't', 'hr', 'rbi', 'bb', 'hbp', 'so', 'sb', 'cs', 'sh', 'sf', 'gdp', 'e')
+PIT = ('g', 'gs', 'cg', 'sho', 'w', 'l', 'sv', 'hld', 'outs', 'bf', 'np', 'h', 'hr', 'bb', 'hbp', 'so', 'r', 'er')
+
+
+def _ints(cols):
+    return ', '.join(f'{c} INTEGER' for c in cols)
+
+
+SCHEMA = f"""
+CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE team(id INTEGER PRIMARY KEY, name TEXT, short TEXT, league TEXT, color TEXT, park TEXT, roof INTEGER,
+  pf_hr REAL, pf_hit REAL, w INTEGER, l INTEGER, t INTEGER, rs INTEGER, ra INTEGER);
+CREATE TABLE player(id INTEGER PRIMARY KEY, name TEXT, team_id INTEGER, number INTEGER, pos INTEGER, role TEXT,
+  throws TEXT, bats TEXT, birth TEXT, origin TEXT, home TEXT, entry_year INTEGER, height INTEGER, weight INTEGER,
+  apt TEXT, pitches TEXT, con REAL, pow REAL, eye REAL, spd REAL, fld REAL, arm REAL,
+  stu REAL, ctl REAL, brk REAL, sta REAL, first INTEGER, form REAL, scout REAL, inj_until TEXT, inj_name TEXT,
+  demoted TEXT, tired REAL, streak INTEGER, last_pit TEXT, last_start TEXT);
+CREATE TABLE game(id INTEGER PRIMARY KEY, year INTEGER, date TEXT, home INTEGER, away INTEGER, inter INTEGER,
+  status TEXT, hs INTEGER, aws INTEGER, line TEXT, win INTEGER, lose INTEGER, save INTEGER, orig_date TEXT);
+CREATE INDEX game_date ON game(date);
+CREATE TABLE bat_line(game_id INTEGER, player_id INTEGER, team_id INTEGER, ord INTEGER, sub INTEGER, pos TEXT,
+  {_ints(BAT)}, PRIMARY KEY(game_id, player_id)) WITHOUT ROWID;
+CREATE INDEX bat_line_player ON bat_line(player_id, game_id);
+CREATE TABLE pit_line(game_id INTEGER, player_id INTEGER, team_id INTEGER, ord INTEGER, dec TEXT,
+  {_ints(PIT)}, PRIMARY KEY(game_id, player_id)) WITHOUT ROWID;
+CREATE INDEX pit_line_player ON pit_line(player_id, game_id);
+CREATE TABLE pa(game_id INTEGER, seq INTEGER, inn INTEGER, half INTEGER, bat INTEGER, pit INTEGER, res TEXT,
+  outs INTEGER, bases INTEGER, runs INTEGER, aws INTEGER, hs INTEGER, PRIMARY KEY(game_id, seq)) WITHOUT ROWID;
+CREATE TABLE season_bat(year INTEGER, player_id INTEGER, lv INTEGER, team_id INTEGER,
+  {_ints(BAT)}, PRIMARY KEY(year, player_id, lv)) WITHOUT ROWID;
+CREATE TABLE season_pit(year INTEGER, player_id INTEGER, lv INTEGER, team_id INTEGER,
+  {_ints(PIT)}, PRIMARY KEY(year, player_id, lv)) WITHOUT ROWID;
+CREATE TABLE event(id INTEGER PRIMARY KEY, date TEXT, kind TEXT, text TEXT, team_id INTEGER, player_id INTEGER, game_id INTEGER);
+CREATE INDEX event_date ON event(date);
+CREATE INDEX event_player ON event(player_id);
+"""
+
+
+def _open(path):
+    con = sqlite3.connect(path, check_same_thread=False)
+    con.row_factory = sqlite3.Row
+    con.execute('PRAGMA journal_mode=WAL')
+    con.execute('PRAGMA synchronous=NORMAL')
+    return con
+
+
+def create(path):
+    con = _open(path)
+    con.executescript(SCHEMA)
+    set_meta(con, version=VERSION)
+    return con
+
+
+def connect(path):
+    con = _open(path)
+    if get_meta(con).get('version') != VERSION:
+        con.close()
+        raise ValueError('対応していないセーブデータです')
+    return con
+
+
+def get_meta(con):
+    return {k: json.loads(v) for k, v in con.execute('SELECT key, value FROM meta')}
+
+
+def set_meta(con, **kw):
+    con.executemany('INSERT OR REPLACE INTO meta VALUES(?,?)', [(k, json.dumps(v)) for k, v in kw.items()])
