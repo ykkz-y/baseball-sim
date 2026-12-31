@@ -3,7 +3,7 @@ import datetime
 import json
 import random
 
-from . import db
+from . import db, era
 from .db import BAT, PIT
 
 B = {k: i for i, k in enumerate(BAT)}
@@ -122,6 +122,8 @@ class World:
         self.teams, self.players = {}, {}
         self.sabr = {}          # 終わった年のリーグの平均(sabr.context が使う)
         self.streaks = {}       # 終わった年の連続記録の上位(streaks.records が使う)
+        self.rates = {}         # 終わった年の成績の水準(era.rates が使う)
+        self.era = era.start()  # 時代の変化の状態
         self.watch = {'player': [], 'team': []}     # 利用者が注目に入れた選手と球団。結果には影響しない
 
     def event(self, kind, text, team_id=None, player_id=None, game_id=None):
@@ -164,7 +166,7 @@ class World:
                              [t.row() for t in self.teams.values()])
         db.set_meta(self.con, year=self.year, date=self.date.isoformat(), phase=self.phase, clinched=self.clinched,
                     off_from=self.off_from, champion=self.champion, last_id=self.last_id, start_year=self.start_year, opening=self.opening,
-                    rng=self.rng.getstate())
+                    era=self.era, rng=self.rng.getstate())
 
     @classmethod
     def load(cls, path):
@@ -174,7 +176,7 @@ class World:
         w.date = datetime.date.fromisoformat(m['date'])
         for k in ('year', 'phase', 'clinched', 'off_from', 'champion', 'last_id', 'start_year', 'opening'):
             setattr(w, k, m[k])
-        w.watch = m.get('watch', w.watch)
+        w.watch, w.era = m.get('watch', w.watch), m.get('era', w.era)
         v, state, g = m['rng']
         w.rng.setstate((v, tuple(state), g))
         for r in con.execute('SELECT * FROM team'):

@@ -1,7 +1,7 @@
 """シーズンの後の球界: 引退と戦力外、ドラフト、外国人の入れ替え、年度替わり(成長と衰え)"""
 import datetime
 
-from . import data, hall, market, roster, schedule, stats, world
+from . import data, era, hall, market, roster, schedule, stats, world
 from .model import BAT_ABIL, PIT_ABIL
 
 LIMIT = market.LIMIT
@@ -234,6 +234,7 @@ def new_year(w):
             p.dirty = True
     opening = schedule.make(w)
     market.new_rich(w)
+    era.new_year(w)
     for t in w.teams.values():
         t.w = t.l = t.t = t.rs = t.ra = 0
         for p in t.players:

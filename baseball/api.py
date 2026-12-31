@@ -2,7 +2,7 @@
 import datetime
 import json
 
-from . import data, db, market, offseason, postseason, roster, sabr, schedule, splits, stats
+from . import data, db, era, market, offseason, postseason, roster, sabr, schedule, splits, stats
 from .db import BAT, PIT
 from .model import BAT_ABIL, PIT_ABIL, Player
 
@@ -103,8 +103,9 @@ def race(w, year):
 
 def eras(w):
     """終わった年ごとの、球界全体の平均(1球団あたり)"""
-    return [dict(r) for r in w.con.execute('''SELECT b.year, 1.0*b.h/b.ab avg, 1.0*b.r/n.g r, 1.0*b.hr/n.t hr, 27.0*p.er/p.outs era FROM
-        (SELECT year, SUM(h) h, SUM(ab) ab, SUM(r) r, SUM(hr) hr FROM season_bat WHERE lv=1 GROUP BY 1) b
+    return [dict(r) for r in w.con.execute('''SELECT b.year, 1.0*b.h/b.ab avg, 1.0*b.r/n.g r, 1.0*b.hr/n.t hr, 1.0*b.so/n.t so,
+        27.0*p.er/p.outs era FROM
+        (SELECT year, SUM(h) h, SUM(ab) ab, SUM(r) r, SUM(hr) hr, SUM(so) so FROM season_bat WHERE lv=1 GROUP BY 1) b
         JOIN (SELECT year, SUM(er) er, SUM(outs) outs FROM season_pit WHERE lv=1 GROUP BY 1) p ON p.year=b.year
         JOIN (SELECT year, SUM(w+l+t) g, COUNT(*) t FROM team_season GROUP BY 1) n ON n.year=b.year ORDER BY 1''')]
 
@@ -393,7 +394,7 @@ def history(w):
                            (t.id, t.id)).fetchone()
         count.append(dict(id=t.id, first=n[0] or 0, a=n[3] or 0, w=n[1] or 0, l=n[2] or 0, pct=stats.div(n[1] or 0, (n[1] or 0) + (n[2] or 0)),
                           js=js[0], win=js[1] or 0))
-    return dict(rows=sorted(out.values(), key=lambda x: -x['year']), teams=count, eras=eras(w))
+    return dict(rows=sorted(out.values(), key=lambda x: -x['year']), teams=count, eras=eras(w), ages=era.ages(w))
 
 
 def past_standings(w, year):

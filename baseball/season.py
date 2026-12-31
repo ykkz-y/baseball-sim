@@ -208,17 +208,18 @@ def draw(rng, n, p):
 def farm(w, p):
     """二軍の1週間分の成績。平均的な二軍選手と対戦したものとして、打席の確率からまとめて作る"""
     rng, o = w.rng, (FARM_LEVEL - 50) / 10
+    k0, hr0, bip0 = (a + b for a, b in zip((game.K0, game.HR0, game.BIP0), (w.era['now'][1], w.era['now'][0], w.era['now'][2])))
     if p.pos != 1:
         n = max(0, round(rng.gauss(13, 6)))
         if not n:
             return
         c, pw, e, sp = ((getattr(p, k) + p.form - 50) / 10 for k in ('con', 'pow', 'eye', 'spd'))
         s = p.fbat
-        so = draw(rng, n, game.prob(game.K0 + game.BAT_K[0] * c + game.BAT_K[1] * e + sum(game.PIT_K) * o))
+        so = draw(rng, n, game.prob(k0 + game.BAT_K[0] * c + game.BAT_K[1] * e + sum(game.PIT_K) * o))
         bb = draw(rng, n, game.prob(game.BB0 + game.BAT_BB[0] * e + game.BAT_BB[1] * pw - game.PIT_BB * o))
-        hr = draw(rng, n, game.prob(game.HR0 + game.BAT_HR[0] * c + game.BAT_HR[1] * pw - sum(game.PIT_HR) * o))
+        hr = draw(rng, n, game.prob(hr0 + game.BAT_HR[0] * c + game.BAT_HR[1] * pw - sum(game.PIT_HR) * o))
         bip = max(0, n - so - bb - hr)
-        h = draw(rng, bip, game.prob(game.BIP0 + game.BAT_BIP[0] * c + game.BAT_BIP[1] * sp + game.BAT_BIP[2] * pw
+        h = draw(rng, bip, game.prob(bip0 + game.BAT_BIP[0] * c + game.BAT_BIP[1] * sp + game.BAT_BIP[2] * pw
                                      - (sum(game.PIT_BIP) + game.DEF_BIP) * o))
         if so + bb + hr > n:
             return
@@ -235,11 +236,11 @@ def farm(w, p):
     if outs <= 0:
         return
     st, ct, br = ((getattr(p, k) + p.form - 50) / 10 for k in ('stu', 'ctl', 'brk'))
-    hit = game.prob(game.BIP0 - game.PIT_BIP[0] * st - game.PIT_BIP[1] * ct - game.PIT_BIP[2] * br
+    hit = game.prob(bip0 - game.PIT_BIP[0] * st - game.PIT_BIP[1] * ct - game.PIT_BIP[2] * br
                     + (sum(game.BAT_BIP) - game.DEF_BIP) * o)
-    k = game.prob(game.K0 + game.PIT_K[0] * st + game.PIT_K[1] * br + sum(game.BAT_K) * o)
+    k = game.prob(k0 + game.PIT_K[0] * st + game.PIT_K[1] * br + sum(game.BAT_K) * o)
     walk = game.prob(game.BB0 - game.PIT_BB * ct + sum(game.BAT_BB) * o)
-    homer = game.prob(game.HR0 - game.PIT_HR[0] * st - game.PIT_HR[1] * ct - game.PIT_HR[2] * br + sum(game.BAT_HR) * o)
+    homer = game.prob(hr0 - game.PIT_HR[0] * st - game.PIT_HR[1] * ct - game.PIT_HR[2] * br + sum(game.BAT_HR) * o)
     bf = round(outs / max(.4, 1 - walk - homer - (1 - k - walk - homer) * hit))
     so, bb, hr = min(outs, draw(rng, bf, k)), draw(rng, bf, walk), draw(rng, bf, homer)
     h = max(0, bf - outs - bb)

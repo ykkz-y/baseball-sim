@@ -126,7 +126,8 @@ class Side:
 class Game:
     def __init__(self, w, home, away):
         self.w, self.rng = w, w.rng
-        self.park = home
+        hr, k, hit = w.era['now']       # 時代による出やすさの差
+        self.k0, self.hr0, self.bip0 = K0 + k, HR0 + home.pf_hr + hr, BIP0 + home.pf_hit + hit
         hs, as_ = roster.starter(w, home), roster.starter(w, away)
         self.home = Side(w, home, hs, as_.throws, True)
         self.away = Side(w, away, as_, hs.throws, False)
@@ -339,12 +340,12 @@ class Game:
                 self.done(bat, pit, off, outs0, bases0, score0)
                 return
 
-        bo, po, park = off.offsets(bat, pit.p.throws), pit.offsets(), self.park
+        bo, po = off.offsets(bat, pit.p.throws), pit.offsets()
         x = rnd()
-        k = prob(K0 + bo[0] + po[0])
+        k = prob(self.k0 + bo[0] + po[0])
         bb = prob(BB0 + bo[1] + po[1])
         hbp = prob(HBP0 - .15 * pit.z[1])
-        hr = prob(HR0 + bo[2] + po[2] + park.pf_hr)
+        hr = prob(self.hr0 + bo[2] + po[2])
         if x < k:
             s[B['so']] += 1
             s[B['ab']] += 1
@@ -381,7 +382,7 @@ class Game:
                         b[i] = None
                 self.score(off, deff, me, bat)
                 self.res = f'HR{self.pick(PULL[side])}'
-            elif rnd() < prob(BIP0 + bo[3] + po[3] + park.pf_hit - DEF_BIP * deff.dz):
+            elif rnd() < prob(self.bip0 + bo[3] + po[3] - DEF_BIP * deff.dz):
                 self.hit(off, deff, bat, pit, me, side)
             else:
                 self.ball_in_play(off, deff, bat, pit, me, side)

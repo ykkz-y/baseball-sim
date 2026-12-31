@@ -4,6 +4,8 @@ from . import data, stats
 # 打撃の得点への貢献(1つあたり)。最後の OUT は凡打1つで失う分
 WEIGHT = {'bb': .32, 'hbp': .34, 'd': .30, 't': .60, 'hr': .92, 'sb': .18, 'cs': -.40}
 SINGLE, OUT = .47, -.25
+SPARE = .9              # 控えの投手の防御率は、リーグの平均よりこれだけ悪いとみなす
+BASE = -.0123           # 時代の影響がない年の、1打席あたりの貢献の平均
 # 守る位置の負担。1シーズンあたりの得点に直した目安
 POS_RUNS = {2: 12, 3: -10, 4: 4, 5: 2, 6: 9, 7: -6, 8: 5, 9: -5, 10: -15}
 MVP_RANK = {1: 14, 2: 5, 3: 2}      # 上位球団の選手ほど選ばれやすい
@@ -27,12 +29,17 @@ def contributions(w, year, lg):
     bat, pit = stats.batting(w, year, 1, lg), stats.pitching(w, year, 1, lg)
     era = sum(r['er'] for r in pit) * 27 / sum(r['outs'] for r in pit)
     value, line = {}, {}
+
+    def hitting(r):
+        return sum(r[k] * v for k, v in WEIGHT.items()) + r['h'] * SINGLE + (r['ab'] - r['h']) * OUT
+    # 打高の年の打者や投高の年の投手が得をしないよう、リーグの平均との差で見る(投手は防御率の平均と比べている)
+    shift = sum(map(hitting, bat)) / sum(r['pa'] for r in bat) - BASE
     for r in bat:
         pid = r['player_id']
         if pid not in w.players or not r['pa']:
             continue
         at = pos[pid][0] if pid in pos else r['pos']
-        runs = sum(r[k] * v for k, v in WEIGHT.items()) + r['h'] * SINGLE + (r['ab'] - r['h']) * OUT
+        runs = hitting(r) - shift * r['pa']
         runs += (r['pa'] / 600) * (20 + POS_RUNS[at] + (w.players[pid].fld - 50) * (.35 if at not in (3, 10) else .1))
         value[pid] = runs
         line[pid] = r, f'{stats.rate3(r["avg"] or 0)} {r["hr"]}本 {r["rbi"]}打点'
@@ -41,7 +48,7 @@ def contributions(w, year, lg):
         if pid not in w.players or not r['outs']:
             continue
         relief = r['sv'] * .45 + r['hld'] * .25
-        value[pid] = (era * 1.28 - r['era']) * r['outs'] / 27 + relief + r['w'] * .5
+        value[pid] = (era + SPARE - r['era']) * r['outs'] / 27 + relief + r['w'] * .5
         rec = f'{r["w"]}勝{r["l"]}敗' + (f' {r["sv"]}S' if r['sv'] >= 10 else f' {r["hp"]}HP' if r['gs'] < 5 else '')
         line[pid] = r, f'{rec} 防御率{r["era"]:.2f}'
     return value, line, pos, pit

@@ -1,7 +1,7 @@
 """殿堂: 引退から数年たった選手を、毎年1月の投票で選ぶ"""
 import math
 
-from . import data, stats
+from . import data, era, stats
 
 WAIT = 5                # 引退から候補になるまでの年数
 KEEP = 12               # 候補でいられる年数
@@ -14,8 +14,11 @@ TITLE, BEST_NINE = 1.6, 1.6
 
 
 def score(w, p):
-    """通算成績とタイトルから見た偉大さ"""
-    c = stats.career_of(w, p)
+    """通算成績とタイトルから見た偉大さ。安打や三振は、その年の出やすさで割って数える"""
+    c, table, rates = stats.career_of(w, p), 'season_pit' if p.pos == 1 else 'season_bat', era.rates(w)
+    for k in ('so',) if p.pos == 1 else ('h', 'hr', 'rbi'):
+        c[k] = sum(n / rates[y][k] for y, n in w.con.execute(
+            f'SELECT year, SUM({k}) FROM {table} WHERE player_id=? AND lv=1 GROUP BY year', (p.id,)) if n)
     if p.pos == 1:
         s = c['w'] / 180 * 52 + c['sv'] / 250 * 34 + c['hld'] / 350 * 20 + c['so'] / 2200 * 15
     else:

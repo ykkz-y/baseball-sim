@@ -1,5 +1,5 @@
 """年鑑: 1年の出来事を1ページにまとめる。保存はせず、記録から見るたびに作る"""
-from . import api, data, postseason, sabr, stats, streaks
+from . import api, data, era, postseason, sabr, stats, streaks
 
 CLASSICS = 6            # 名勝負に選ぶ試合の数
 WAR_TOP = 10
@@ -195,4 +195,5 @@ def book(w, year):
             JOIN player p ON p.id=d.player_id WHERE d.year=? AND d.round=1 ORDER BY d.ord''', (y,))],
         hall=[dict(r) for r in q('''SELECT h.player_id id, h.pct, p.name, p.team_id tid FROM hall h JOIN player p ON p.id=h.player_id
             WHERE h.year=? AND h.elected=1 ORDER BY h.pct DESC''', (y + 1,))],
+        age=next((a for a in era.ages(w) if a['start'] <= y and (a['end'] is None or y <= a['end'])), None) if w.era['log'] else None,
         era=eras.get(y), before=eras.get(y - 1))
