@@ -273,7 +273,7 @@ def champion(w, lg, name, t):
 
 
 def finish(w):
-    w.write()       # タイトルは season 表から数えるので、今日の分まで書いておく
+    w.flush()       # タイトルは season 表から数えるので、今日の分まで書いておく
     for lg, name in data.LEAGUES.items():
         if lg not in w.clinched:
             champion(w, lg, name, w.standings(lg)[0])

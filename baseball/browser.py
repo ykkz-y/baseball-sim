@@ -1,14 +1,15 @@
-"""ブラウザ版の窓口。Pyodide の中で動き、web/worker.js から呼ばれる"""
+"""ブラウザ版の窓口。Pyodide の中で動き、web/worker.js から呼ばれる(共通ファイル)"""
 import json
 import os
 import sqlite3
 import traceback
 
-from . import db
+from . import db, info
 from .app import App, UserError
 
-SAVE_DIR = '/save'
-work = None         # 時間を進めている途中の手順
+# ブラウザの保存領域の名前。公開した後で変えるとセーブが見えなくなるので、違う名前で公開していた題材は info.BROWSER_SAVE で指定する
+SAVE_DIR = getattr(info, 'BROWSER_SAVE', f'/save-{info.SLUG}')
+work = None                         # 途中の手順
 
 
 def start(steps):
@@ -30,7 +31,7 @@ def resume():
 
 
 def step():
-    """1日分進める。まだ続きがあれば True"""
+    """1区切り分進める。まだ続きがあれば True(終わったときと、答えを待つときは False)"""
     global work
     if work is not None:
         try:

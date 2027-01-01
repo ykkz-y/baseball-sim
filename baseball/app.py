@@ -1,10 +1,10 @@
-"""画面からの要求を受けて、世界を開き、時間を進め、セーブを扱う
+"""画面からの要求を受けて、世界を開き、時間を進め、セーブを扱う(共通ファイル)
 
-手元用のサーバー(server.py)とブラウザ版(browser.py)の両方から使う。
-時間を進める計算は1日ごとに区切った手順(ジェネレーター)にしてあり、進め方は呼ぶ側が決める。
+手元用のサーバー(server.py)、ブラウザ版(browser.py)、そのほかの画面から使う。HTTP や画面の部品には依存しない。
+世界作成と進行は区切りごとに分けた手順(ジェネレーター)で、進め方は呼ぶ側が start で決める。
+保存の確定(commit)はここで行う。題材の手順は、進行の中では commit しない。
 """
-import datetime
-import json
+import itertools
 import os
 import shutil
 import sqlite3
@@ -12,28 +12,32 @@ import threading
 import time
 import traceback
 
-from . import api, managers, season, stats, streaks, world, yearbook
-from .model import World
+from . import db, info, subject
+from .core import Ask, UserError
 
-FIRST_YEAR = 2027       # 見始める年度。前史を作るときは、その分だけ前から始める
 EXTS = ('', '-wal', '-shm')
-WATCH_MAX = 30          # 注目に入れられる数(選手と球団のそれぞれ)
+NEW = '.new'            # 作っている途中の世界のファイル名の末尾。できあがってから名前を変える
 
 
-class UserError(Exception):
-    """画面にそのまま見せるエラー"""
+def remove_db(path):
+    for ext in EXTS + ('-journal',):
+        if os.path.exists(path + ext):
+            os.remove(path + ext)
 
 
 class App:
     def __init__(self, save_dir, start):
-        """start には、時間を進める手順を渡す関数を入れる。1日ごとに区切られているので、最後まで next を呼ぶ"""
+        """start には、手順(ジェネレーター)を受け取る関数を入れる。区切りごとに止まるので、最後まで next を呼ぶ"""
         self.start = start
         self.lock = threading.RLock()
         self.dir = save_dir
         self.w = None
         self.job = None
+        self.pending = None     # 答えを待っている手順
+        self.asked = itertools.count(1)
         os.makedirs(save_dir, exist_ok=True)
 
+    # ---- セーブ ----
     def path(self, name, new=False):
         name = (name or '').strip()
         if not name or name.startswith('.') or any(c in name for c in '\\/:*?"<>|'):
@@ -48,58 +52,27 @@ class App:
             raise UserError('時間を進めています。終わるか、停止してからにしてください')
 
     def open(self, path):
-        w = World.load(path)        # 読めないセーブなら、いま開いているものはそのまま
+        w = subject.load(path)      # 読めないセーブなら、いま開いているものはそのまま
         self.close()
         self.w = w
 
     def close(self):
         if self.w is not None:
+            self.w.con.rollback()       # 確定していない分は捨てる
             self.w.con.execute('PRAGMA wal_checkpoint(TRUNCATE)')
             self.w.con.close()
             self.w = None
 
-    def advance(self, until, years=1):
-        self.idle()
-        w = self.w
-        start, phase = w.date, w.phase
-        if until == 'phase':
-            # 区切りまで。オフは開幕の前日まで
-            days = {'season': (datetime.date(w.year, 10, 1) - start).days, 'post': 30, 'off': 150}[phase]
-        else:
-            days = {'day': 1, 'week': 7, 'month': 30}.get(until) or \
-                (start.replace(year=start.year + years, day=min(start.day, 28)) - start).days
-        job = self.job = dict(done=0, total=max(1, days), label='', stop=False, finished=False, error=None)
+    def commit(self, w):
+        w.flush()
+        db.set_meta(w.con, label=subject.label(w))     # セーブの一覧に出す
+        w.con.commit()
 
-        def eve():
-            tomorrow = (w.date + datetime.timedelta(1)).isoformat()
-            return w.phase == 'off' and w.con.execute("SELECT 1 FROM game WHERE status='予定' AND date=?", (tomorrow,)).fetchone()
-
-        def reached():
-            if until == 'phase':
-                return w.phase != phase or eve()
-            if until == 'before':
-                return w.year == FIRST_YEAR and eve()
-            return job['done'] >= days
-
-        def run():
-            try:
-                while not job['stop']:
-                    with self.lock:
-                        (season.advance_step if until == 'day' else season.advance_day)(w)
-                        job['done'] = 1 if until == 'day' else (w.date - start).days
-                        if reached():
-                            break
-                    job['label'] = api.day_label(w.date)
-                    yield
-            except Exception as e:  # noqa: BLE001
-                traceback.print_exc()
-                job['error'] = f'{type(e).__name__}: {e}'
-                with self.lock:     # 途中の1日を捨て、最後に書き出した日に戻す
-                    w.con.rollback()
-                    self.open(w.path)
-            finally:
-                job['finished'] = True
-        self.start(run())
+    def revert(self):
+        """確定していない分を捨てて、最後に保存したところに戻す"""
+        path = self.w.path
+        self.w.con.rollback()
+        self.open(path)
 
     def saves(self):
         cur = os.path.basename(self.w.path) if self.w else None
@@ -108,138 +81,199 @@ class App:
             if not f.endswith('.db'):
                 continue
             path = os.path.join(self.dir, f)
-            info = dict(file=f, size=os.path.getsize(path), mtime=max(os.path.getmtime(path + e) for e in EXTS if os.path.exists(path + e)))
+            mtime = max(os.path.getmtime(path + e) for e in EXTS if os.path.exists(path + e))
+            row = dict(file=f, size=os.path.getsize(path), mtime=mtime)
             try:
                 con = sqlite3.connect(path, timeout=2)
                 try:
-                    info['date'] = json.loads(con.execute("SELECT value FROM meta WHERE key='date'").fetchone()[0])
+                    meta = db.get_meta(con, 'app', 'version', 'label')
+                    row['label'] = meta.get('label') if meta.get('app') == info.SLUG else db.legacy_label(con, meta)
                 finally:
                     con.close()
-            except (sqlite3.Error, TypeError):
-                info['broken'] = True
-            info['modified'] = time.strftime('%Y/%m/%d %H:%M', time.localtime(info['mtime']))
-            out.append(info)
+            except (sqlite3.Error, ValueError):
+                row['broken'] = True
+            row['modified'] = time.strftime('%Y/%m/%d %H:%M', time.localtime(mtime))
+            out.append(row)
         return dict(files=sorted(out, key=lambda x: -x['mtime']), current=cur)
+
+    # ---- 世界を作る・時間を進める ----
+    def new_job(self, kind):
+        self.job = dict(kind=kind, done=0, total=1, label='', stop=False, finished=False, stopped=False,
+                        error=None, question=None)
+        return self.job
+
+    def create(self, body):
+        path = self.path(body.get('name'), new=True)
+        try:
+            seed = int(body.get('seed') or time.time_ns() // 1000 % 1000000)
+        except ValueError:
+            raise UserError('シードは整数で入れてください') from None
+        options = subject.options(body)
+        job = self.new_job('create')
+
+        def run():
+            tmp = path + NEW
+            try:
+                remove_db(tmp)
+                steps = subject.create(tmp, seed, options)
+                while True:
+                    if job['stop']:
+                        steps.close()
+                        job['stopped'] = True
+                        return
+                    try:
+                        p = next(steps)
+                    except StopIteration as e:
+                        w = e.value
+                        break
+                    job.update(done=p.done, total=p.total, label=p.label)
+                    yield
+                with self.lock:
+                    self.commit(w)
+                    w.con.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+                    w.con.close()
+                    os.replace(tmp, path)
+                    self.open(path)
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                job['error'] = f'{type(e).__name__}: {e}'
+            finally:
+                remove_db(tmp)
+                job['finished'] = True
+        self.start(run())
+
+    def advance(self, body):
+        until, years = body.get('until'), body.get('years', 1)
+        if until not in subject.UNTIL:
+            raise UserError('進める長さが正しくありません')
+        if type(years) is not int or not 1 <= years <= 100:
+            raise UserError('年数は1〜100で入れてください')
+        self.new_job('advance')
+        self.start(self.run(subject.advance(self.w, until, years)))
+
+    def run(self, steps, answer=None):
+        """進行の手順を、終わるか質問が出るまで動かす"""
+        job = self.job
+        waiting = False
+        try:
+            while not job['stop']:
+                with self.lock:
+                    try:
+                        out = steps.send(answer)
+                    except StopIteration:
+                        self.commit(self.w)
+                        return
+                    answer = None
+                    if isinstance(out, Ask):    # 確定せずに、答えを待つ
+                        waiting = True
+                        self.pending = steps
+                        job['question'] = dict(id=next(self.asked), text=out.text, detail=out.detail,
+                                               options=[list(o) for o in out.options])
+                        if job['stop']:
+                            self.cancel()
+                        return
+                    self.commit(self.w)
+                    job.update(done=out.done, total=out.total, label=out.label)
+                yield
+            job['stopped'] = True
+            steps.close()
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            job['error'] = f'{type(e).__name__}: {e}'
+            with self.lock:
+                self.revert()
+        finally:
+            if not waiting:
+                job['finished'] = True
+
+    def cancel(self):
+        """質問に答えずにやめる。前の区切りまで戻す"""
+        self.pending.close()
+        self.pending = None
+        self.job.update(question=None, stopped=True)
+        self.revert()
+        self.job['finished'] = True
+
+    def answer(self, body):
+        q = self.job and self.job['question']
+        if not q or body.get('id') != q['id']:
+            raise UserError('この質問には、もう答えられません')
+        value = body.get('value')
+        if value not in [v for v, _ in q['options']]:
+            raise UserError('選べない答えです')
+        steps, self.pending = self.pending, None
+        self.job['question'] = None
+        self.start(self.run(steps, value))
 
     # ---- 画面からの要求 ----
     def get(self, ep, q):
         if ep == 'job':
-            return dict(job=self.job)
+            return dict(job=self.job and dict(self.job))
+        if ep == 'info':
+            return dict(slug=info.SLUG, title=info.TITLE)
         with self.lock:
             if ep == 'saves':
                 return self.saves()
             if self.w is None:
                 return dict(no_world=True)
-            w = self.w
-            if ep == 'leaders':
-                return api.leaders(w, q.get('kind'), 2 if q.get('lv') == '2' else 1, q.get('year'))
-            if ep == 'news':
-                kind = q.get('kind')
-                return dict(rows=api.news(w, 'kind=?' if kind else '1', (kind,) if kind else (), 300))
-            if ep == 'standings':
-                y = int(q.get('year') or w.year)
-                now = y == w.year
-                return dict(year=y, years=api.years(w), live=now, race=api.race(w, y), leagues=api.standings(w) if now else api.past_standings(w, y),
-                            series=api.series(w, y))
-            if ep == 'titles':
-                return api.titles(w, q.get('year'))
-            if ep == 'draft':
-                return api.draft(w, q.get('year'))
-            if ep == 'moves':
-                return api.market_year(w, q.get('year'))
-            if ep == 'hall':
-                return api.hall(w, q.get('year'))
-            if ep == 'records':
-                return dict(rows=stats.records(w))
-            if ep == 'streaks':
-                return dict(rows=streaks.records(w, q.get('kind') if q.get('kind') in streaks.KINDS else 'bat'), live=w.phase == 'season')
-            if ep == 'calendar':
-                return api.calendar(w, q.get('month') or api.month_now(w))
-            if ep == 'managers':
-                return managers.index(w)
-            simple = {'status': api.status, 'home': api.home, 'history': api.history}
-            if ep in simple:
-                return simple[ep](w)
-            if ep == 'yearbook':
+            if ep == 'status':
+                return dict(subject.status(self.w), label=subject.label(self.w))
+            if ep in subject.GET:
                 try:
-                    return yearbook.book(w, q.get('year'))
-                except (KeyError, ValueError):
-                    raise UserError('見つかりません') from None
-            if ep == 'splits':
-                try:
-                    return api.player_splits(w, int(q['id']), q.get('year'))
-                except (KeyError, ValueError):
-                    raise UserError('見つかりません') from None
-            one = {'day': (api.day, 'date', str), 'game': (api.game, 'id', int), 'team': (api.team, 'id', int),
-                   'player': (api.player, 'id', int), 'manager': (api.manager, 'id', int), 'search': (api.search, 'q', str)}
-            if ep in one:
-                fn, key, kind = one[ep]
-                try:
-                    return fn(w, kind(q[key])) if ep != 'search' else dict(rows=fn(w, q.get(key, '')), managers=managers.search(w, q.get(key, '')))
+                    return subject.GET[ep](self.w, q)
                 except (KeyError, IndexError, ValueError):
                     raise UserError('見つかりません') from None
         raise UserError('見つかりません')
 
     def post(self, ep, b):
         if ep == 'stop':
-            if self.job:
-                self.job['stop'] = True
+            job = self.job
+            if job and not job['finished']:
+                job['stop'] = True
+                with self.lock:
+                    if self.pending:
+                        self.cancel()
             return dict(ok=True)
         with self.lock:
+            if ep == 'answer':
+                self.answer(b)
+                return dict(ok=True)
             self.idle()
             if ep == 'new':
-                path = self.path(b.get('name'), new=True)
-                try:
-                    seed = int(b.get('seed') or time.time_ns() // 1000 % 1000000)
-                except ValueError:
-                    raise UserError('シードは整数で入れてください') from None
-                try:
-                    before = int(b.get('before') or 0)
-                except ValueError:
-                    before = -1
-                if not 0 <= before <= 50:
-                    raise UserError('前史の年数は0〜50で入れてください')
-                w = world.new_world(path, seed, FIRST_YEAR - before)
-                self.close()
-                self.w = w
-                if before:
-                    self.advance('before', before)
+                self.create(b)
             elif ep == 'load':
                 try:
                     self.open(self.path(b.get('file')))
                 except (sqlite3.Error, ValueError, KeyError):
                     raise UserError('このセーブは開けません') from None
+            elif ep == 'rename':
+                src, dst = self.path(b.get('file')), self.path(b.get('name'), new=True)
+                current = self.w is not None and self.w.path == src
+                if current:
+                    self.close()
+                for ext in EXTS:
+                    if os.path.exists(src + ext):
+                        os.rename(src + ext, dst + ext)
+                if current:
+                    self.open(dst)
             elif self.w is None:
                 raise UserError('セーブが開かれていません')
             elif ep == 'advance':
-                if b.get('until') not in ('day', 'week', 'month', 'phase', 'year'):
-                    raise UserError('進める長さが正しくありません')
-                years = b.get('years', 1)
-                if type(years) is not int or not 1 <= years <= 100:
-                    raise UserError('年数は1〜100で入れてください')
-                self.advance(b['until'], years)
+                self.advance(b)
             elif ep == 'copy':
                 dst = self.path(b.get('name'), new=True)
                 self.w.con.execute('PRAGMA wal_checkpoint(TRUNCATE)')
                 shutil.copy(self.w.path, dst)
-            elif ep == 'watch':
-                kind, key, on = b.get('kind'), b.get('id'), bool(b.get('on'))
-                if kind not in self.w.watch or type(key) is not int:
-                    raise UserError('見つかりません')
+            elif ep in subject.POST:
                 try:
-                    api.find(self.w, key) if kind == 'player' else self.w.teams[key]
-                except KeyError:
-                    raise UserError('見つかりません') from None
-                if on and len(self.w.watch[kind]) >= WATCH_MAX:
-                    raise UserError(f'注目に入れられるのは{WATCH_MAX}件までです')
-                api.set_watch(self.w, kind, key, on)
-            elif ep == 'team_names':
-                names = {int(k): str(v).strip() for k, v in b['names'].items()}
-                if set(names) - set(self.w.teams) or not all(0 < len(v) <= 20 for v in names.values()):
-                    raise UserError('球団名は1〜20文字で入れてください')
-                for i, name in names.items():
-                    self.w.teams[i].name = name
-                self.w.flush()
+                    subject.POST[ep](self.w, b)
+                    self.commit(self.w)
+                except (KeyError, IndexError, ValueError, TypeError, AttributeError):
+                    self.revert()
+                    raise UserError('入力が正しくありません') from None
+                except BaseException:
+                    self.revert()
+                    raise
             else:
                 raise UserError('見つかりません')
         return dict(ok=True)

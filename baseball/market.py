@@ -89,7 +89,7 @@ def pay(man):
 def transfer(w, p, t, kind, note=''):
     """選手を球団 t に移す。今季の成績は前の球団のものとして残し、通算に移す"""
     old = w.teams[p.team_id]
-    w.write()       # 前の球団での成績を書いておく
+    w.flush()       # 前の球団での成績を書いておく
     p.close_year()
     if p in old.players:
         old.players.remove(p)
@@ -206,7 +206,7 @@ def compensate(w, star, t, old, must):
 
 def go_abroad(w, p, how):
     t = w.teams[p.team_id]
-    w.write()
+    w.flush()
     p.close_year()
     p.status, p.left_year, p.first, p.fa, p.dirty = 'abroad', w.year, 0, 0, True
     t.players.remove(p)

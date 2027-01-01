@@ -1,4 +1,6 @@
-from baseball.server import main
+import importlib
+
+import project
 
 if __name__ == '__main__':
-    main()
+    importlib.import_module(f'{project.PACKAGE}.server').main()

@@ -1,4 +1,5 @@
 'use strict';
+// (共通ファイル。表は app.js の table と esc を使う)
 // グラフ。chart() が置き場所の HTML を返し、画面に入れた後に drawCharts() が幅に合わせて SVG を描く。
 // 指定: { title, x: 横軸の値, label: 値 → 表示, tick: 位置 → 目盛りの文字(なければ間引いた label), fmt: 縦軸の値 → 表示,
 //   series: [{ name, short, slot: 色の番号, v: 値の列(null は欠け) }], bar: 棒にする, flip: 小さい値を上にする, range: 縦軸の範囲, step: 目盛りの幅,

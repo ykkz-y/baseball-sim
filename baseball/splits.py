@@ -1,6 +1,6 @@
 """条件別の成績: 左右、走者、月、相手などに分けた一軍公式戦の成績"""
 from . import stats
-from .db import BAT, PIT
+from .schema import BAT, PIT
 
 HITS = {'1B': None, 'IH': None, '2B': 'd', '3B': 't', 'HR': 'hr'}
 OTHER = {'K': 'so', 'BB': 'bb', 'HBP': 'hbp', 'SH': 'sh', 'SF': 'sf'}

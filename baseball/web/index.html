@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>プロ野球シミュレーター</title>
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -13,13 +14,14 @@
     <a class="logo" href="#/">プロ野球シミュレーター</a>
     <span id="date"></span>
     <div class="adv">
-      <button data-until="day" class="primary" title="キーボードの N でも進めます">1日進める <kbd>N</kbd></button>
+      <button data-until="day" data-key="n" class="primary" title="キーボードの N でも進めます">1日進める <kbd>N</kbd></button>
       <button data-until="week">1週間</button>
       <button data-until="month">1か月</button>
       <button data-until="phase">シーズン終了まで</button>
-      <span class="years"><input id="years" type="number" min="1" max="100" value="5" aria-label="進める年数"><button data-until="year">年進める</button></span>
+      <span class="years"><input id="years" type="number" min="1" max="100" value="5" aria-label="進める年数"><button data-until="year" data-years="#years">年進める</button></span>
       <button id="stop" hidden>停止</button>
     </div>
+    <button id="menu-button" aria-expanded="false">メニュー</button>
   </div>
   <div id="progress" hidden><div></div><span></span></div>
   <nav aria-label="メニュー">
@@ -40,10 +42,13 @@
     <form id="search-form" role="search"><input type="search" placeholder="選手・監督を検索" aria-label="選手名か監督名で検索"></form>
     <a href="#/saves" class="right">セーブ</a>
     <a href="#/settings">設定</a>
+    <a href="#/changelog">更新履歴</a>
   </nav>
 </header>
 <main id="main"></main>
 <script src="chart.js"></script>
+<script src="changelog.js"></script>
 <script src="app.js"></script>
+<script src="pages.js"></script>
 </body>
 </html>

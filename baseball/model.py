@@ -4,7 +4,7 @@ import json
 import random
 
 from . import db, era, managers
-from .db import BAT, PIT
+from .schema import BAT, PIT
 
 B = {k: i for i, k in enumerate(BAT)}
 P = {k: i for i, k in enumerate(PIT)}
@@ -150,12 +150,7 @@ class World:
         return sorted((t for t in self.teams.values() if t.league == league), key=lambda t: (-t.pct, -t.w, t.id))
 
     def flush(self):
-        """書き出して確定する。1日分がまとめて残るか、まったく残らないかのどちらか"""
-        self.write()
-        self.con.commit()
-
-    def write(self):
-        """変わった選手と球団、乱数の状態を書き出す(確定はしない)"""
+        """変わった選手と球団、乱数の状態をセーブに書く(確定は app.py がする)"""
         ps = [p for p in self.players.values() if p.dirty]
         marks = ','.join('?' * len(Player.COLS))
         self.con.executemany(f'INSERT OR REPLACE INTO player({",".join(Player.COLS)}) VALUES({marks})', [p.row() for p in ps])
@@ -174,6 +169,14 @@ class World:
     @classmethod
     def load(cls, path):
         con = db.connect(path)
+        try:
+            return cls._read(con, path)
+        except BaseException:
+            con.close()
+            raise
+
+    @classmethod
+    def _read(cls, con, path):
         w = cls(con, path)
         m = db.get_meta(con)
         w.date = datetime.date.fromisoformat(m['date'])

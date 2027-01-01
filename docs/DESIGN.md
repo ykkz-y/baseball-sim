@@ -23,7 +23,9 @@
 | `data.py` | 球団と球場、守備位置、故障の種類など |
 | `names.py` | 選手名の生成。`REAL` は使わない実在の選手名 |
 | `model.py` | `Player`・`Team`・`World` と、DB への読み書き |
-| `db.py` | スキーマと、成績の列の並び(`BAT`・`PIT`) |
+| `info.py` | 名前、ポート、セーブの版、ブラウザ版の保存先 |
+| `schema.py` | 表の定義、版の読み替え、成績の列の並び(`BAT`・`PIT`) |
+| `db.py`(共通) | 接続、`meta` 表、版の読み替え、乱数の状態 |
 | `world.py` | 新しい世界を作る |
 | `schedule.py` | 日程と、雨天中止の振替 |
 | `roster.py` | 一軍登録、先発ローテーション、打順と守備位置 |
@@ -41,16 +43,20 @@
 | `streaks.py`、`splits.py` | 連続記録、条件別の成績 |
 | `yearbook.py` | 年鑑(1年のまとめと名勝負の選び方) |
 | `api.py` | 画面用の読み出し |
-| `app.py` | 画面からの要求の受け口。世界を開く、時間を進める、セーブを扱う |
-| `server.py` | 手元で動かすときの Web サーバー |
-| `browser.py` | ブラウザ版の窓口 |
-| `web/` | 画面(`app.js`)とグラフ(`chart.js`)、ブラウザ版だけの部品(`browser.js`・`worker.js`) |
+| `subject.py` | `app.py` から呼ばれる窓口。世界の作成、進行の区切り、画面の読み出しと操作 |
+| `app.py`(共通) | 画面からの要求の受け口。世界を開く、時間を進める、セーブを扱う。保存の確定(`commit`)はここで行う |
+| `core.py`(共通) | 画面に見せるエラー(`UserError`)と進み具合(`Progress`) |
+| `server.py`(共通) | 手元で動かすときの Web サーバー |
+| `browser.py`(共通) | ブラウザ版の窓口 |
+| `web/` | 共通の土台(`app.js`・`style.css`)、グラフ(`chart.js`)、ブラウザ版だけの部品(`browser.js`・`worker.js`)。野球の画面は `pages.js`・`theme.css`、更新履歴の本文は `changelog.js` |
+
+土台は、題材に依存しないひな形(`../sim-template`)と同じもの。「(共通)」と書いたファイルや `tools/` の一部はここでは直さず、直すときはひな形にもそろえる。一覧は `python tools/common_diff.py --list`、違いは `python tools/common_diff.py` で調べる。
 
 ## 3. 時間の進み方
 
 `World.phase` は `season`(公式戦)→ `post`(CS と日本シリーズ)→ `off`(それ以外)と移る。`World.year` は年度で、2月1日に進む。
 
-`season.advance_day` が1日分。疲れと故障の回復 → 月曜なら `weekly`(調子・二軍・入れ替え)→ その日の試合 → 優勝の判定 → `World.flush`。オフは `offseason.calendar` にある日だけ動きがある。表彰は、去る選手がまだ球団にいるうちに決める。
+`season.advance_day` が1日分。疲れと故障の回復 → 月曜なら `weekly`(調子・二軍・入れ替え)→ その日の試合 → 優勝の判定 → `World.flush`(書き出すだけで、確定は `app.py`)。オフは `offseason.calendar` にある日だけ動きがある。表彰は、去る選手がまだ球団にいるうちに決める。
 
 1年の予定は次のとおり。日本シリーズの後の日付は、終わった日から数える。
 
@@ -72,7 +78,7 @@
 | 1月15日 | 殿堂の投票(選手、監督) | `hall.vote`・`managers.vote` |
 | 2月1日 | 年度替わり(成長と衰え、新しい日程) | `offseason.new_year` |
 
-1日は1つのトランザクションで、途中で落ちても前の日の終わりに戻る。乱数の状態も一緒に保存するので、開き直しても続きは変わらない(`tools/replay_check.py` で確かめる)。
+進行は1日(「1日進める」はオフなら次に動きのある日まで)ごとに区切り、`app.py` が確定する。途中で落ちても前の区切りに戻る。世界の作成と前史は別名のファイルで行い、中止すると何も残らない。乱数の状態も一緒に保存するので、開き直しても続きは変わらない(`tools/replay_check.py` で確かめる)。
 
 ### メモリと DB
 
@@ -246,7 +252,7 @@ CS は、引き分けを含めて下位の球団が勝ち越せなくなった�
 - 人事(`personnel`)は、優勝か日本一なら続投。4位以下では、順位、前年も4位以下だったか、優勝から遠ざかっている年数、契約の最終年かどうかで退任の割合が上がる。68歳を過ぎると勇退しやすい
 - 後任(`choose`)は、引退から2〜22年の元選手(実績が `FAME` 以上の日本人選手)、監督の経験者、コーチ出身の新しい人物から選ぶ。元選手は、その球団で現役を終えた人が選ばれやすく、守っていた位置の色が癖に出る
 - 最優秀監督(`prize`)は、勝率、去年からの伸び、優勝で決める。監督の殿堂(`vote`)は、退いた監督を勝ち数・優勝・日本一・最優秀監督の回数で点数にし、選手とは別の表に残す
-- 監督の表(`manager`・`manager_season`・`manager_hall`)は、ないセーブを開いたときに作る(`db.ADDED`)。そのとき12人がすぐに就任するので、それより前の年の監督は記録にない
+- 監督の表(`manager`・`manager_season`・`manager_hall`)は、ないセーブを版 3 から読み替えるときに作り、開いたときに就任させる。そのとき12人がすぐに就任するので、それより前の年の監督は記録にない
 
 ### 1年ごとの変化(2月1日)
 
@@ -272,7 +278,7 @@ CS は、引き分けを含めて下位の球団が勝ち越せなくなった�
 
 ## 9. 画面と API
 
-画面は1枚の HTML で、`#/` から始まるハッシュで切り替える。データは JSON で受け取り、`app.js` が表に組む。
+画面は1枚の HTML で、`#/` から始まるハッシュで切り替える。データは JSON で受け取り、`pages.js` が画面に組む(表と画面の切り替えは `app.js`)。
 
 | 画面 | ハッシュ | API(GET) |
 |---|---|---|
@@ -290,10 +296,11 @@ CS は、引き分けを含めて下位の球団が勝ち越せなくなった�
 | ドラフト、移籍、殿堂 | `#/draft/2027`、`#/moves/2027`、`#/hall/2033` | `draft`、`moves`、`hall` |
 | ニュース | `#/news/種類` | `news` |
 | セーブ、設定 | `#/saves`、`#/settings` | `saves` |
+| 更新履歴 | `#/changelog` | なし(`web/changelog.js`) |
 
 - 年を省くと、いちばん新しい年になる。ヘッダーの日付と球団の一覧は `status`、時間を進めている途中の様子は `job` で読む
-- 操作は POST で、`advance`(`day`・`week`・`month`・`phase`・`year`)、`stop`、`new`、`load`、`copy`、`team_names`、`watch`(注目に入れる・外す)。時間を進めている間は `stop` 以外を受け付けない
-- エラーは `{"error": "画面に出す文"}` で返す。利用者に見せる文は `app.UserError` で投げる
+- 操作は POST で、`advance`(`day`・`week`・`month`・`phase`・`year`)、`stop`、`new`、`load`、`copy`、`rename`、`team_names`、`watch`(注目に入れる・外す)。時間を進めている間は `stop` 以外を受け付けない
+- エラーは `{"error": "画面に出す文"}` で返す。利用者に見せる文は `core.UserError` で投げる
 - 手元のサーバーは 127.0.0.1 だけで待ち受け、`Host` と `Origin` を見て、ほかのサイトのページからの要求を断る
 
 ### リンクの付け方
@@ -304,7 +311,7 @@ CS は、引き分けを含めて下位の球団が勝ち越せなくなった�
 
 ### グラフ
 
-`app.js` がデータを渡し、`chart.js` が SVG で描く。外部の部品は使わない。
+`pages.js` がデータを渡し、`chart.js` が SVG で描く。外部の部品は使わない。
 
 | 画面 | グラフ | データ |
 |---|---|---|
@@ -319,7 +326,7 @@ CS は、引き分けを含めて下位の球団が勝ち越せなくなった�
 
 ## 10. セーブデータ
 
-1つの世界が1つの SQLite ファイル。版は `meta` の `version`(`db.VERSION`)で、違う版は開けない。
+1つの世界が1つの SQLite ファイル。版は `meta` の `version`(`info.VERSION`)。古い版は `schema.MIGRATE` で読み替えて開き、`meta` の `app` が違うものや新しい版は開けない。版 3 は `app` が入る前の形式で、`schema.LEGACY` が野球の世界かを確かめる。読み替えたセーブは、前の版のプログラムでは開けない。
 
 | 表 | 1行が表すもの |
 |---|---|
@@ -344,16 +351,16 @@ CS は、引き分けを含めて下位の球団が勝ち越せなくなった�
 GitHub Pages に置く版。サーバーはなく、Python のコードをそのまま Pyodide(ブラウザの中で動く Python)で動かす。
 
 - `tools/build_site.py` が、`web/` と Python のコード(`app.zip`)からページを組み立てる。main に送ると `.github/workflows/pages.yml` が組み立てて公開する
-- `app.js` と `chart.js` は両方の版で同じ。ブラウザ版では `index.html` に `browser.js` が加わり、`api()` が fetch の代わりに `worker.js` へ要求を渡す
-- 計算は Web Worker の中で行う。要求を届いた順に処理し、その合間に1日ずつ進める。`App.advance` は1日ごとに区切ったジェネレーターなので、手元版ではスレッドが、ブラウザ版では `worker.js` が進める
-- セーブはブラウザの IndexedDB に置く。操作の後と、進めている途中は1分ごとに書き出す。書き出しが済むまでは、ページを閉じるときに確認が出る。開いたときは、いちばん新しい世界の続きから始まる
+- 画面のファイルは両方の版で同じ。ブラウザ版では `index.html` に `browser.js` が加わり、`api()` が fetch の代わりに `worker.js` へ要求を渡す
+- 計算は Web Worker の中で行う。要求を届いた順に処理し、その合間に1日ずつ進める。進行は区切りごとに止まるジェネレーターなので、手元版ではスレッドが、ブラウザ版では `worker.js` が進める
+- セーブはブラウザの IndexedDB の `/save` に置く(`info.BROWSER_SAVE`。公開中のセーブがあるので変えない)。操作の後と、進めている途中は1分ごとに書き出す。書き出しが済むまでは、ページを閉じるときに確認が出る。開いたときは、いちばん新しい世界の続きから始まる
 - 同じセーブを2つのタブで書き換えないよう、開いているあいだ鍵(Web Locks)を持つ
 - セーブは手元版と同じ形式で、書き出しと読み込みで行き来できる。ブラウザでは SQLite の WAL が使えないので、読み込むときに印を書き換える
 - Pyodide は jsDelivr から読み込む。版は `worker.js` に書いてある。上げるときは `sqlite3` が使えることを確かめる
 
 ## 12. 調整の目安
 
-`tools/simtest.py` が、実際の2023〜2025年の平均(1球団1年)と並べて表示する。何十年も回したときの移り変わりは `tools/longtest.py` で見る。両リーグ指名打者制なので、得点は実際よりわずかに多くてよい。
+`tools/season_report.py` が、実際の2023〜2025年の平均(1球団1年)と詳しく並べて表示する。何十年も回したときの移り変わりは `tools/era_report.py` で見る。主な指標だけなら `tools/simtest.py`(世界の数 年数 シード)と `tools/longtest.py`(年数 世界の数 シード)。両リーグ指名打者制なので、得点は実際よりわずかに多くてよい。
 
 | 項目 | 調整する値 |
 |---|---|
@@ -362,9 +369,9 @@ GitHub Pages に置く版。サーバーはなく、Python のコードをその
 | 上位と下位の勝率の差 | `world.TEAM_SD`・`EVEN` |
 | 救援の登板数 | `season.RECOVER`、`game.Side` の `tired` の上限 |
 | 年齢構成 | `offseason.FALL`・`FALL_STEP`、`departures` の引退の確率 |
-| 能力の長期の水準 | `offseason.CLASSES`・`LEVEL_TARGET`。`longtest.py --fast` で確かめる |
+| 能力の長期の水準 | `offseason.CLASSES`・`LEVEL_TARGET`。`era_report.py --fast` で確かめる |
 | 移籍の数 | `market.FA_RATE`・`TRADE_WEEKLY`・`TRADES_OFF`・`POSTING_RATE` |
-| 優勝の偏り | `market.HELP_FOREIGN`・`HELP_FA`・`HELP_TRADE`。`longtest.py --fast` の `sd`(戦力差。勝ち数に換算)で比べる。優勝回数は運のぶれが大きく、完全に互角でも30年で最多の球団は9回ほどになる |
+| 優勝の偏り | `market.HELP_FOREIGN`・`HELP_FA`・`HELP_TRADE`。`era_report.py --fast` の `sd`(戦力差。勝ち数に換算)で比べる。優勝回数は運のぶれが大きく、完全に互角でも30年で最多の球団は9回ほどになる |
 | 時代の波の大きさと長さ | `era.KINDS`・`YEARS`。打席の係数や能力の水準を変えたら、`era.BASE` と `awards.BASE`(時代の影響がないときの平均)を測り直す |
 | 殿堂入りの人数 | `hall.LINE`・`score`、監督は `managers.VOTE_LINE`・`score` |
 | 監督の交代の多さ | `managers.SACK`・`review` |
@@ -374,8 +381,8 @@ GitHub Pages に置く版。サーバーはなく、Python のコードをその
 
 | 変えたもの | 行うこと |
 |---|---|
-| 何でも | `python -m flake8 .`、`node --check baseball/web/app.js`(`chart.js`・`browser.js`・`worker.js` も) |
-| 試合の計算、起用 | `python tools/simtest.py 8 1`。記録の整合性と、実際の平均との差を見る |
-| 能力、成長、編成、移籍 | `python tools/longtest.py 40 10 1 --fast` の後、試合ありの `longtest.py 30 10 1` |
+| 何でも | `python tools/check.py`(flake8、`node --check`、開き直しの一致、短い整合性の確認)と `python tools/common_diff.py` |
+| 試合の計算、起用 | `python tools/season_report.py 8 1`。記録の整合性と、実際の平均との差を見る |
+| 能力、成長、編成、移籍 | `python tools/era_report.py 40 10 1 --fast` の後、試合ありの `era_report.py 30 10 1` |
 | 処理の順番、乱数、読み書き | `python tools/replay_check.py`。開き直しても同じ結果になることを見る |
 | 画面、ブラウザ版 | 手元版と、`python tools/build_site.py --serve` で組み立てたページの両方を開く |

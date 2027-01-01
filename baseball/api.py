@@ -3,7 +3,7 @@ import datetime
 import json
 
 from . import data, db, era, managers, market, offseason, postseason, roster, sabr, schedule, splits, stats
-from .db import BAT, PIT
+from .schema import BAT, PIT
 from .model import BAT_ABIL, PIT_ABIL, Player
 
 WEEK = '月火水木金土日'
@@ -183,7 +183,6 @@ def set_watch(w, kind, key, on):
     now = [x for x in w.watch[kind] if x != key]
     w.watch = w.watch | {kind: now + [key] if on else now}
     db.set_meta(w.con, watch=w.watch)
-    w.con.commit()
 
 
 def month_now(w):

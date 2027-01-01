@@ -59,6 +59,7 @@ def load(w):
     if not w.managers:
         begin(w)
         w.flush()
+        w.con.commit()      # 開いたときに就任した分は、進めなくても残す
 
 
 def age(w, m):

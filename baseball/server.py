@@ -1,6 +1,6 @@
-"""手元で動く小さな Web サーバー(標準ライブラリのみ)
+"""手元で動く小さな Web サーバー(標準ライブラリのみ。共通ファイル)
 
-時間を進める計算は別スレッドで1日ずつ行う。そのあいだも画面からデータを読めるよう、ロックは1日単位で取る。
+時間を進める計算は別スレッドで行う。そのあいだも画面からデータを読めるよう、ロックは区切り単位で取る。
 """
 import http.server
 import json
@@ -11,18 +11,19 @@ import traceback
 import urllib.parse
 import webbrowser
 
+from . import info
 from .app import App, UserError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, 'web')
 SAVE_DIR = os.path.join(os.path.dirname(HERE), 'save')
 # Windows とそれ以外を同じ手元から使っても番号が重ならないように分けている
-PORT = 8370 if os.name == 'nt' else 28370
+PORT = info.PORT if os.name == 'nt' or not info.PORT else info.PORT + 20000
 TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css'}
 
 
 def in_thread(work):
-    """時間を進める手順を、裏のスレッドで最後まで動かす"""
+    """手順を、裏のスレッドで最後まで動かす"""
     def run():
         for _ in work:
             time.sleep(.001)    # ロックを画面の読み出しに譲る
@@ -49,7 +50,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         port = self.server.server_port
         hosts = {f'127.0.0.1:{port}', f'localhost:{port}'}
         origin = self.headers.get('Origin')
-        return self.headers.get('Host', '').lower() in hosts and (origin is None or origin.lower() in {f'http://{h}' for h in hosts})
+        return (self.headers.get('Host', '').lower() in hosts
+                and (origin is None or origin.lower() in {f'http://{h}' for h in hosts}))
 
     def call(self, fn, *args):
         try:
@@ -84,8 +86,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 def main():
     app = Handler.app = App(SAVE_DIR, in_thread)
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
-    url = f'http://127.0.0.1:{PORT}/'
-    print(f'プロ野球シミュレーター: {url}  (終了は Ctrl+C)')
+    url = f'http://127.0.0.1:{srv.server_port}/'
+    print(f'{info.TITLE}: {url}  (終了は Ctrl+C)', flush=True)
     threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     try:
         srv.serve_forever()

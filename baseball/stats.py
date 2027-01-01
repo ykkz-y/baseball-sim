@@ -1,6 +1,6 @@
 """成績の集計: 率の計算、個人成績の一覧、タイトル"""
 from . import sabr, schedule
-from .db import BAT, PIT
+from .schema import BAT, PIT
 
 BAT_SQL = """SELECT s.*, p.name, p.pos, p.bats, t.short team, t.color, t.league,
   COALESCE((SELECT x.w + x.l + x.t FROM team_season x WHERE x.year=s.year AND x.team_id=t.id), t.w + t.l + t.t) tg
