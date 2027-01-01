@@ -90,6 +90,7 @@ Windows では `プロ野球シミュレーター.bat` のダブルクリック�
 ## 開発
 
 ```
+python tools/check.py           # 構文・再現性・整合性をまとめて確かめる(flake8 と Node.js 22 以降が要る)
 python tools/simtest.py 8 1     # 8シーズンを並列に回し、記録の整合性と、実際のプロ野球との統計の差を見る
 python tools/longtest.py 20 4 1 # 4つの世界を20年ずつ回し、能力・成績・戦力の均衡の移り変わりを見る(--fast で試合を省く)
 python tools/replay_check.py    # 途中で開き直しても結果が変わらないことを確かめる
